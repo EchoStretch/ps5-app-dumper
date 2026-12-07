@@ -76,6 +76,12 @@ int  job_start_dlc(const char *app_dir, const char *mount,
                    const dumper_config_t *cfg, const char *const *names, int count,
                    char *err, size_t err_size);
 
+/* Asks for only the mounted PS5 title's eboot.bin. The existing output file
+   is left untouched unless overwrite is explicitly set. */
+int  job_start_eboot(const char *app_dir, const char *mount,
+                     const dumper_config_t *cfg, int overwrite,
+                     char *err, size_t err_size);
+
 /* Asks the running job to stop. The copy routines look for this between
    blocks, so it takes effect within moments even inside a huge file. */
 void job_abort(void);

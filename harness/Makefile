@@ -16,7 +16,7 @@ CC   ?= cc
 REAL := $(filter-out %/tile.c %/instance.c %/drives.c %/start.c,$(shell ls $(WEBHB)/webhb/*.c)) \
         $(ROOT)/source/routes_dumper.c $(ROOT)/source/dumper_app.c $(ROOT)/source/dumper_config.c \
         $(ROOT)/source/dump_job.c $(ROOT)/source/dump_queue.c $(ROOT)/source/dump_store.c $(ROOT)/source/dump_library.c \
-        $(ROOT)/source/utils.c $(ROOT)/source/elf2fself.c $(ROOT)/source/sha256.c
+        $(ROOT)/source/utils.c $(ROOT)/source/elf2fself.c $(ROOT)/source/sha256.c $(ROOT)/source/eboot_only.c
 
 GEN  := $(OUT)/web_assets.c $(OUT)/icon_assets.c
 
@@ -25,7 +25,7 @@ GEN  := $(OUT)/web_assets.c $(OUT)/icon_assets.c
 CFLAGS := -O1 -Wall -pthread -Icompat -I$(ROOT)/include -I$(WEBHB)/webhb/include -DWHB_HOST \
           -DMOUNT_TIMEOUT=15 -DINTERNAL_ROOT='"data"' -DSTORE_ROOT='"$(abspath $(RUN))/pstore/"'
 
-.PHONY: sim run pldmgr snapshot render styles clean
+.PHONY: sim run pldmgr snapshot render styles eboot-only-test eboot-only-unit-test ps5-eboot-unit-test webhb-installer-test host-test clean
 
 sim: $(OUT)/sim
 
@@ -54,6 +54,29 @@ pldmgr:
 # every route's answer, normalised, into out/snapshot.txt - diff two of them
 snapshot: $(OUT)/sim
 	./regress.sh $(abspath $(OUT)/sim) $(abspath $(OUT))/snapshot.txt
+
+eboot-only-test: $(OUT)/sim
+	./eboot_only_regress.sh $(abspath $(OUT)/sim)
+
+$(OUT)/eboot_only_test: eboot_only_test.c $(ROOT)/source/eboot_only.c $(ROOT)/include/eboot_only.h
+	@mkdir -p $(OUT)
+	$(CC) -std=c11 -Wall -Wextra -Werror -pedantic -I$(ROOT)/include -o $@ eboot_only_test.c $(ROOT)/source/eboot_only.c
+
+eboot-only-unit-test: $(OUT)/eboot_only_test
+	./$(OUT)/eboot_only_test
+
+webhb-installer-test:
+	sh ./webhb_installer_test.sh
+
+$(OUT)/ps5_eboot_test: ps5_eboot_test.c $(ROOT)/source/ps5_dumper.c $(ROOT)/source/eboot_only.c $(ROOT)/include/ps5_dumper.h $(ROOT)/include/eboot_only.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -O0 -Werror -Wno-format-truncation -ffunction-sections -fdata-sections -o $@ ps5_eboot_test.c $(ROOT)/source/ps5_dumper.c $(ROOT)/source/eboot_only.c -Wl,--gc-sections
+
+ps5-eboot-unit-test: $(OUT)/ps5_eboot_test
+	./$(OUT)/ps5_eboot_test
+
+host-test: sim webhb-installer-test eboot-only-unit-test ps5-eboot-unit-test eboot-only-test snapshot
+
 
 # what a browser makes of the page: run `make run` in another terminal first
 render:

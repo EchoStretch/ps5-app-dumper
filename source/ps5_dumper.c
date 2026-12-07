@@ -18,13 +18,18 @@ along with this program; see the file COPYING. If not, see
 #include <string.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <time.h>
 
 #include "ps5_dumper.h"
 #include "ps5_pkg.h"
 #include "utils.h"
+#include "eboot_only.h"
+#include "selfpager.h"
 
 extern int decrypt_all(const char *src_game, const char *dst_game,
                        int do_elf2fself, int do_backport, int is_ps4);
@@ -224,6 +229,105 @@ int dump_ps5_ppsa_app(
     write_log(logpath, "=== Dump complete (FLAT): %s ===", dst_game);
     printf_notification("Dump complete: %s", app_folder);
 
+    return 0;
+}
+
+static int eboot_source_path(const char *sandbox, const char *app_folder,
+                             char *out, size_t out_size)
+{
+    if (!sandbox || !*sandbox || !app_folder || !*app_folder ||
+        strchr(app_folder, '/') || strstr(app_folder, "..") || !out || out_size == 0)
+        return -1;
+    int n = snprintf(out, out_size, "%s/%s/eboot.bin", sandbox, app_folder);
+    return n < 0 || (size_t)n >= out_size ? -1 : 0;
+}
+
+int ps5_eboot_source_size(const char *sandbox, const char *app_folder, uint64_t *size)
+{
+    if (!size) return -1;
+    char src[1024];
+    struct stat st;
+    if (eboot_source_path(sandbox, app_folder, src, sizeof(src)) != 0 ||
+        stat(src, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+        return -1;
+    *size = (uint64_t)st.st_size;
+    return 0;
+}
+
+static int copy_eboot_plain(const char *src, const char *dst, void *ctx)
+{
+    (void)ctx;
+    if (abort_requested()) return -1;
+    return copy_file_track(src, dst);
+}
+
+static int decrypt_eboot_self(const char *src, const char *dst, void *ctx)
+{
+    (void)ctx;
+    int in = open(src, O_RDONLY);
+    if (in < 0) return -1;
+
+    char *elf = NULL;
+    uint64_t elf_size = 0;
+    int rc = decrypt_self(in, &elf, &elf_size);
+    close(in);
+    if (rc != 0) return rc;
+    if (!elf || elf_size == 0 || elf_size > SIZE_MAX) {
+        if (elf && elf_size) munmap(elf, (size_t)elf_size);
+        return -1;
+    }
+
+    int out = open(dst, O_WRONLY | O_TRUNC);
+    if (out < 0) {
+        munmap(elf, (size_t)elf_size);
+        return -1;
+    }
+
+    uint64_t left = elf_size;
+    char *p = elf;
+    while (left && !abort_requested()) {
+        size_t chunk = left > (1u << 20) ? (1u << 20) : (size_t)left;
+        ssize_t written = write(out, p, chunk);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) { rc = -1; break; }
+        p += written;
+        left -= (uint64_t)written;
+    }
+    if (left != 0 || fsync(out) != 0) rc = -1;
+    if (close(out) != 0) rc = -1;
+    munmap(elf, (size_t)elf_size);
+    if (rc != 0) unlink(dst);
+    else total_bytes_copied = (size_t)elf_size;
+    return rc;
+}
+
+int dump_ps5_ppsa_eboot_file(const char *sandbox, const char *app_folder, const char *dst_path)
+{
+    char src[1024];
+    uint64_t source_size = 0;
+    if (!dst_path || !*dst_path ||
+        eboot_source_path(sandbox, app_folder, src, sizeof(src)) != 0 ||
+        ps5_eboot_source_size(sandbox, app_folder, &source_size) != 0 ||
+        source_size > SIZE_MAX)
+        return -1;
+
+    folder_size_current = (size_t)source_size;
+    total_bytes_copied = 0;
+    copy_start_time = time(NULL);
+    snprintf(current_copied, sizeof(current_copied), "eboot.bin");
+    write_log(g_log_path, "EBOOT-only: processing %s -> %s", src, dst_path);
+
+    int rc = eboot_only_dump_file(src, dst_path, copy_eboot_plain, decrypt_eboot_self, NULL);
+    if (rc != 0) {
+        write_log(g_log_path, "EBOOT-only: failed with code %d", rc);
+        return rc;
+    }
+
+    struct stat st;
+    if (stat(dst_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return -1;
+    total_bytes_copied = (size_t)st.st_size;
+    write_log(g_log_path, "EBOOT-only: published %s (%llu bytes)", dst_path,
+              (unsigned long long)st.st_size);
     return 0;
 }
 

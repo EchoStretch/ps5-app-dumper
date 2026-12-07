@@ -21,6 +21,8 @@ along with this program; see the file COPYING. If not, see
 #include <stdarg.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <sys/param.h>
 #include <sys/mount.h>
 
@@ -30,6 +32,7 @@ along with this program; see the file COPYING. If not, see
 #include "dump_store.h"
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
+#include "eboot_only.h"
 #include "utils.h"
 
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
@@ -49,6 +52,9 @@ typedef struct {
     dumper_config_t cfg;
     int             remove_first;   /* something of this title is in the way */
     int             dlc_only;       /* the DLC alone, the game stays as it is */
+    int             eboot_only;     /* just eboot.bin, no app folder          */
+    uint64_t        eboot_size;
+    char            eboot_path[512];
     uint32_t        dlc_pick;       /* bit i: app.dlc[i] was picked; 0 = all  */
     time_t          started;
 } job_request_t;
@@ -180,6 +186,53 @@ static void worker_dlc_only(job_request_t *req)
     }
 }
 
+static void worker_eboot_only(job_request_t *req)
+{
+    set_stage("Copying/decrypting eboot.bin");
+    folder_size_current = (size_t)req->eboot_size;
+    total_bytes_copied = 0;
+    copy_start_time = 0;
+    snprintf(current_copied, sizeof(current_copied), "eboot.bin");
+
+    pthread_mutex_lock(&g_mtx);
+    g_status.total_bytes = req->eboot_size;
+    g_dlc_bytes = 0;
+    g_status.state = JOB_RUNNING;
+    pthread_mutex_unlock(&g_mtx);
+
+    uint64_t avail = 0;
+    int on_console = strncmp(req->dest, storage_internal_root(), strlen(storage_internal_root())) == 0;
+    uint64_t reserve = on_console ? INTERNAL_RESERVE : 0;
+    if (free_bytes(req->dest, &avail) == 0 && req->eboot_size + reserve > avail) {
+        if (on_console)
+            finish(JOB_FAILED, "Not enough space on the console for eboot.bin; keep %d GB free",
+                   (int)(INTERNAL_RESERVE >> 30));
+        else
+            finish(JOB_FAILED, "Not enough space for eboot.bin on the destination");
+        return;
+    }
+
+    write_log(g_log_path, "Web UI: dumping only eboot.bin from %s to %s",
+              req->app.dir, req->eboot_path);
+    int rc = dump_ps5_ppsa_eboot_file(SANDBOX_PATH, req->app.dir, req->eboot_path);
+    if (rc == 0) {
+        struct stat st;
+        if (stat(req->eboot_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+            finish(JOB_FAILED, "EBOOT-only output is missing or invalid");
+            return;
+        }
+        pthread_mutex_lock(&g_mtx);
+        g_status.copied_bytes = (uint64_t)st.st_size;
+        pthread_mutex_unlock(&g_mtx);
+        finish(JOB_DONE, "EBOOT-only complete: %s", req->eboot_path);
+    } else if (abort_requested()) {
+        finish(JOB_ABORTED, "EBOOT-only dump stopped; no partial file was published");
+        printf_notification("EBOOT-only dump stopped by user");
+    } else {
+        finish(JOB_FAILED, "EBOOT-only dump failed with code %d", rc);
+    }
+}
+
 static void *worker(void *arg)
 {
     job_request_t *req = (job_request_t *)arg;
@@ -202,6 +255,12 @@ static void *worker(void *arg)
 
     if (req->dlc_only) {
         worker_dlc_only(req);
+        log_use_general();
+        free(req);
+        return NULL;
+    }
+    if (req->eboot_only) {
+        worker_eboot_only(req);
         log_use_general();
         free(req);
         return NULL;
@@ -338,7 +397,7 @@ void job_dest_path(const char *mount, const dumper_config_t *cfg, char *out, siz
 }
 
 static int job_start_ex(const char *app_dir, const char *mount,
-                        const dumper_config_t *cfg, int overwrite, int dlc_only,
+                        const dumper_config_t *cfg, int overwrite, int dlc_only, int eboot_only,
                         const char *const *names, int count,
                         char *err, size_t err_size)
 {
@@ -348,6 +407,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     pthread_mutex_lock(&g_start_mtx);
 
     if (!app_dir || !mount || !cfg) FAIL("missing parameters");
+    if (dlc_only && eboot_only)     FAIL("DLC-only and EBOOT-only cannot be combined");
     if (job_is_active())            FAIL("a dump is already running");
     if (dumplib_move_active())      FAIL("a dump is being moved - wait for that to finish");
     if (target_is_known(mount) != 0) FAIL("unknown destination");
@@ -383,6 +443,8 @@ static int job_start_ex(const char *app_dir, const char *mount,
     app_entry_t app;
     if (app_find(app_dir, &app) != 0)
         FAIL("app is no longer mounted, start the game first");
+    if (eboot_only && app.is_ps4)
+        FAIL("EBOOT-only is available for PS5 titles only");
 
     if (!dir_exists(mount)) FAIL("destination is not mounted");
 
@@ -392,12 +454,40 @@ static int job_start_ex(const char *app_dir, const char *mount,
     req->app = app;
     req->cfg = *cfg;
     req->dlc_only = dlc_only;
+    req->eboot_only = eboot_only;
     req->started = time(NULL);
     job_dest_path(mount, cfg, req->dest, sizeof(req->dest));
 
     if (dlc_only && !app.dlc_count) {
         free(req);
         FAIL("no DLC is mounted with this title - DLC that only unlock content are never mounted");
+    }
+    if (eboot_only) {
+        if (ps5_eboot_source_size(SANDBOX_PATH, app.dir, &req->eboot_size) != 0) {
+            free(req);
+            FAIL("eboot.bin is not available as a regular file in the mounted title");
+        }
+        if (eboot_only_output_path(req->dest, app.title_id, app.version,
+                                   req->eboot_path, sizeof(req->eboot_path)) != 0) {
+            free(req);
+            FAIL("could not build a safe EBOOT output path");
+        }
+        struct stat existing;
+        if (lstat(req->eboot_path, &existing) == 0) {
+            if (!S_ISREG(existing.st_mode)) {
+                free(req);
+                FAIL("the EBOOT output path already exists and is not a regular file");
+            }
+            if (!overwrite) {
+                if (err && err_size) snprintf(err, err_size, "EBOOT file already exists: %s", req->eboot_path);
+                free(req);
+                pthread_mutex_unlock(&g_start_mtx);
+                return JOB_ERR_EXISTS;
+            }
+        } else if (errno != ENOENT) {
+            free(req);
+            FAIL("could not inspect the existing EBOOT output path");
+        }
     }
     for (int k = 0; k < count; k++) {
         int i = 0;
@@ -409,8 +499,8 @@ static int job_start_ex(const char *app_dir, const char *mount,
         req->dlc_pick |= 1u << i;
     }
 
-    /* the game's dump is none of a DLC-only job's business */
-    dump_presence_t there = dlc_only ? DUMP_ABSENT
+    /* the game's dump is none of a DLC-only or EBOOT-only job's business */
+    dump_presence_t there = (dlc_only || eboot_only) ? DUMP_ABSENT
                                      : dump_presence(req->dest, app.title_id, app.is_ps4, cfg->split);
     if (there == DUMP_PRESENT && !overwrite) {
         if (err && err_size)
@@ -471,14 +561,21 @@ int job_start(const char *app_dir, const char *mount,
               const dumper_config_t *cfg, int overwrite,
               char *err, size_t err_size)
 {
-    return job_start_ex(app_dir, mount, cfg, overwrite, 0, NULL, 0, err, err_size);
+    return job_start_ex(app_dir, mount, cfg, overwrite, 0, 0, NULL, 0, err, err_size);
 }
 
 int job_start_dlc(const char *app_dir, const char *mount,
                   const dumper_config_t *cfg, const char *const *names, int count,
                   char *err, size_t err_size)
 {
-    return job_start_ex(app_dir, mount, cfg, 0, 1, names, count, err, err_size);
+    return job_start_ex(app_dir, mount, cfg, 0, 1, 0, names, count, err, err_size);
+}
+
+int job_start_eboot(const char *app_dir, const char *mount,
+                    const dumper_config_t *cfg, int overwrite,
+                    char *err, size_t err_size)
+{
+    return job_start_ex(app_dir, mount, cfg, overwrite, 0, 1, NULL, 0, err, err_size);
 }
 
 void job_abort(void)

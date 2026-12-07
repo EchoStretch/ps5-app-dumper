@@ -276,9 +276,18 @@ static void handle_dump(whb_req_t *req)
         snprintf(key, sizeof(key), "d%d", picked);
         if (!(names[picked] = whb_param(req, key, NULL))) break;
     }
-    int rc = strcmp(only, "dlc") == 0
-           ? job_start_dlc(app, target, &cfg, names, picked, err, sizeof(err))
-           : job_start(app, target, &cfg, whb_param_int(req, "overwrite", 0), err, sizeof(err));
+    int rc;
+    int overwrite = whb_param_int(req, "overwrite", 0);
+    if (strcmp(only, "dlc") == 0)
+        rc = job_start_dlc(app, target, &cfg, names, picked, err, sizeof(err));
+    else if (strcmp(only, "eboot") == 0)
+        rc = job_start_eboot(app, target, &cfg, overwrite, err, sizeof(err));
+    else if (!only[0])
+        rc = job_start(app, target, &cfg, overwrite, err, sizeof(err));
+    else {
+        whb_send_error(req, 400, "unknown dump mode");
+        return;
+    }
 
     if (rc == JOB_ERR_EXISTS) {
         /* the page asks, and comes back with overwrite=1 */

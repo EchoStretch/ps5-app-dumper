@@ -1,0 +1,12 @@
+# Keep shell, source and make files runnable from WSL and other POSIX build hosts.
+*.sh text eol=lf
+*.mk text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.html text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.patch text eol=lf
+Makefile text eol=lf
+*.lock text eol=lf

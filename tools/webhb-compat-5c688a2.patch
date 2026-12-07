@@ -1,0 +1,18 @@
+--- a/webhb/routes.c
++++ b/webhb/routes.c
+@@ -280,7 +280,12 @@ static void on_listening(int port)
+ {
+-    /* Said, not done: installing goes through the app-install service, and
+-       that only ever happens because the user asked for it. */
+-    if (tile_exists() && !tile_is_current(port))
++    /* Match the shared WHB_CFG_STD_TILE setting provided by newer webhb. */
++    if (whb_config_int("home_tile", 1) && !tile_is_current(port)) {
++        char err[160];
++        if (tile_install(port, err, sizeof(err)) == 0)
++            write_log(g_log_path, "Tile: home-screen shortcut installed/updated automatically");
++        else
++            write_log(g_log_path, "Tile: automatic install/update failed: %s", err);
++    } else if (tile_exists() && !tile_is_current(port))
+         write_log(g_log_path, "Tile: the home-screen shortcut is out of date - "
+                               "update it under Menu > Settings");
+ }
