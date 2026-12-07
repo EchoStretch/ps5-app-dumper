@@ -10,7 +10,9 @@ make -C harness run         # serve http://127.0.0.1:8099/  (Ctrl-C to stop)
 make -C harness pldmgr      # a stand-in for Payload Manager on :8084
 make -C harness snapshot    # every route's answer -> out/snapshot.txt
 make -C harness eboot-only-test # focused EBOOT-only API, overwrite and ELF checks
-make -C harness host-test    # installer, EBOOT helper/integration (decrypt stubbed), API and route checks; host-only
+make -C harness elf-dynamic-normalizer-test # synthetic ELF normalizer safety checks
+node harness/webhb_picker_test.cjs # run from the repo root; mocked browser, no console
+make -C harness host-test    # installer, EBOOT helper/integration (decrypt stubbed), ELF normalizer, API and route checks; host-only
 make -C harness render      # what headless Chrome makes of the page (needs `run`)
 make -C harness styles      # every element's computed style, view by view -> out/styles.json (needs `run`)
 ```

@@ -6,6 +6,12 @@ PS5_PORT ?= 9021
 # the payload in pldmgr are webhb's - a project of its own, installed as the
 # release webhb.lock pins (tools/webhb-dir.mk says where it is looked for).
 # What is written here is what the dumper is made of.
+# A plain payload build without an SDK must not install WebHB first.
+ifeq ($(strip $(PS5_PAYLOAD_SDK))$(filter-out all,$(MAKECMDGOALS)),)
+.PHONY: all
+all:
+	@echo "PS5_PAYLOAD_SDK is undefined - use make -C harness host-test for host checks" >&2; false
+else
 include tools/webhb-dir.mk
 WHB_ROOT    := $(WEBHB_DIR)
 WHB_APP     := ps5-app-dumper
@@ -28,6 +34,15 @@ WHB_NO_SIM  := 1
 
 include $(WHB_ROOT)/webhb/webhb.mk
 
+# The SDK script's PT_DYNAMIC can extend past .dynamic, and GNU strip can
+# leave the file and memory sizes inconsistent. Normalize the final artifact.
+ifdef PS5_PAYLOAD_SDK
+.PHONY: normalize-dynamic-segment
+all: normalize-dynamic-segment
+normalize-dynamic-segment: $(WHB_APP).elf
+	python3 tools/normalize_dynamic_segment.py "$<"
+endif
+
 clean: clean-legacy
 clean-legacy:
 	rm -f ps5-app-dumper.stage1.elf source/web_assets.c source/web_assets.c.html source/tile_assets.c source/self_elf.c
@@ -44,3 +59,4 @@ test: $(WHB_APP).elf
 	$(PS5_DEPLOY) -h $(PS5_HOST) -p $(PS5_PORT) $^
 
 .PHONY: clean-legacy test test-build
+endif

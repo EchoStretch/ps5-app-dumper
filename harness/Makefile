@@ -1,5 +1,5 @@
 # Host harness: the payload's web server, job, queue and dump store, built for
-# this machine against a pretend console. Needs a C compiler and nothing else -
+# this machine against a pretend console. Needs a C compiler and Python 3 -
 # no PS5 SDK. See README.md.
 
 ROOT := ..
@@ -25,7 +25,7 @@ GEN  := $(OUT)/web_assets.c $(OUT)/icon_assets.c
 CFLAGS := -O1 -Wall -pthread -Icompat -I$(ROOT)/include -I$(WEBHB)/webhb/include -DWHB_HOST \
           -DMOUNT_TIMEOUT=15 -DINTERNAL_ROOT='"data"' -DSTORE_ROOT='"$(abspath $(RUN))/pstore/"'
 
-.PHONY: sim run pldmgr snapshot render styles eboot-only-test eboot-only-unit-test ps5-eboot-unit-test webhb-installer-test host-test clean
+.PHONY: sim run pldmgr snapshot render styles eboot-only-test eboot-only-unit-test ps5-eboot-unit-test webhb-installer-test elf-dynamic-normalizer-test host-test clean
 
 sim: $(OUT)/sim
 
@@ -56,7 +56,7 @@ snapshot: $(OUT)/sim
 	./regress.sh $(abspath $(OUT)/sim) $(abspath $(OUT))/snapshot.txt
 
 eboot-only-test: $(OUT)/sim
-	./eboot_only_regress.sh $(abspath $(OUT)/sim)
+	sh ./eboot_only_regress.sh $(abspath $(OUT)/sim)
 
 $(OUT)/eboot_only_test: eboot_only_test.c $(ROOT)/source/eboot_only.c $(ROOT)/include/eboot_only.h
 	@mkdir -p $(OUT)
@@ -64,6 +64,10 @@ $(OUT)/eboot_only_test: eboot_only_test.c $(ROOT)/source/eboot_only.c $(ROOT)/in
 
 eboot-only-unit-test: $(OUT)/eboot_only_test
 	./$(OUT)/eboot_only_test
+
+# Dynamic segment repair is separately exercised with synthetic ELF fixtures.
+elf-dynamic-normalizer-test:
+	python3 ./elf_dynamic_normalizer_test.py
 
 webhb-installer-test:
 	sh ./webhb_installer_test.sh
@@ -75,7 +79,7 @@ $(OUT)/ps5_eboot_test: ps5_eboot_test.c $(ROOT)/source/ps5_dumper.c $(ROOT)/sour
 ps5-eboot-unit-test: $(OUT)/ps5_eboot_test
 	./$(OUT)/ps5_eboot_test
 
-host-test: sim webhb-installer-test eboot-only-unit-test ps5-eboot-unit-test eboot-only-test snapshot
+host-test: sim webhb-installer-test eboot-only-unit-test ps5-eboot-unit-test elf-dynamic-normalizer-test eboot-only-test snapshot
 
 
 # what a browser makes of the page: run `make run` in another terminal first

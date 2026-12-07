@@ -97,9 +97,11 @@ export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 make
 ```
 
-You should get an ELF binary such as `ps5-app-dumper.elf`.
+You should get an ELF binary such as `ps5-app-dumper.elf`. The default `make` target also checks and normalizes the final ELF64 `PT_DYNAMIC` sizes against the unique `.dynamic` section after linking and stripping. The embedded stage-1 ELF is not modified by this check.
 
-The web console uses **webhb**, a separate web-homebrew core. `webhb.lock` pins the expected release and checksum; `tools/get-webhb.sh` verifies the archive before installation. If that release is unavailable, the lock also pins a checksum-verified compatibility snapshot from commit `5c688a21fa4e439eba3dbe727bb411fd31e542f1`, with a small compatibility patch for the standard home-screen tile setting. This older snapshot is not webhb 0.4.1. A neighbouring checkout (`../webhb`) or `make WEBHB_DIR=<path>` can be used instead; `WEBHB_TARBALL=<file> tools/get-webhb.sh` installs a local release archive.
+With SDK v0.50, `readelf -lW` reports an RWE `PT_LOAD` containing `.text` in both stage 1 and the final ELF. This comes from `ldscripts/elf_x86_64.x` (`ph_text PT_LOAD FLAGS (0x7)`), not from `strip` or the normalizer. [elfldr v0.21](https://github.com/ps5-payload-dev/elfldr/blob/fe0b8bb337bd243ffd2ca073d702902cd70fb7e4/elfldr.c#L195-L245) copies the image and applies its load-time relocations before applying segment protections from `p_flags`. That does not establish that the SDK runtime or other launch paths can use RX instead of RWE. The build leaves segment permissions unchanged; PS5 runtime compatibility has not been verified by these checks.
+
+The web console uses **webhb**, a separate web-homebrew core. `webhb.lock` pins the expected release and checksum; `tools/get-webhb.sh` verifies the archive before installation. If that release is unavailable, the lock also pins a checksum-verified compatibility snapshot from commit `5c688a21fa4e439eba3dbe727bb411fd31e542f1`, with local compatibility changes for the automatic home-screen tile, this page's folder picker and its required QR-card fragment. It is an older snapshot, not a complete replacement for webhb 0.4.1. A neighbouring checkout (`../webhb`) or `make WEBHB_DIR=<path>` can be used instead; `WEBHB_TARBALL=<file> tools/get-webhb.sh` installs a local release archive.
 
 ---
 
