@@ -24,6 +24,16 @@ along with this program; see the file COPYING. If not, see
 #include "routes.h"
 #include "dump_queue.h"
 
+/* webhb 0.2.x predates the shared home-tile key introduced in 0.3.0. Keep
+   this app's setting table buildable against the pinned compatibility snapshot. */
+#ifndef WHB_CFG_STD_TILE
+#define WHB_CFG_STD_TILE \
+    { .ini_name = "home_tile", .web_name = "homeTile", .type = WHB_CFG_BOOL, .def = 1, \
+      .comment = "; === Home-screen tile ===\n" \
+                 "; home_tile = 1 -> install/update the tile automatically (default)\n" \
+                 "; home_tile = 0 -> leave tile installation to the user\n" }
+#endif
+
 /* a folder of their own, next to our settings - "homebrew" itself is shared
    by many tools */
 static char g_default_subdir[WHB_CFG_STR_MAX];

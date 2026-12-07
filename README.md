@@ -45,6 +45,8 @@ Before a dump starts, single or queued, its size is compared with the free space
 
 **DLC:** every title shows how many DLC are installed for it; hover the badge for their names and sizes. Most of them only unlock content that is in the game already - the console never mounts those, there is nothing to dump, and they keep working for a dump started on the same console. DLC with content of their own are mounted while the game runs and are dumped with it, each as a folder of its own next to the game's (`dump_dlc`, on by default). **Dump DLC** on the running game's card dumps them alone, next to a dump made before: with one it starts at once, with several (or one that is dumped already) a list on the card picks which; a picked DLC that is there already is replaced.
 
+**EBOOT only:** on a running PS5 title, **EBOOT only** copies an already-plain ELF or decrypts a SELF, then saves just that executable to the selected dump folder as `<title-id>-<version>-eboot.bin` (or `<title-id>-eboot.bin` if the version is unknown). It does not create a full app dump. Existing EBOOT output is kept unless you confirm replacement; PS4 titles do not offer this action.
+
 **When the payload is not running:** the PS5 browser keeps a copy of the page (HTML5 application cache), so the home-screen shortcut opens it even then. The page says that the dumper is not running and reconnects by itself once it is. If Payload Manager (pldmgr) is running on the console and has a ps5-app-dumper ELF in its payload list (any file name starting with `ps5-app-dumper`), the page offers a button that asks it to start the dumper. Nothing depends on this: without pldmgr the button simply is not there. After updating the payload the cached page refreshes itself on the next visit.
 
 **Keeping it in Payload Manager:** a payload sent over the network is gone after a reboot. Under *Menu > Settings* the page can store the running version in pldmgr as `ps5-app-dumper_v<version>.elf`; pldmgr reads the version it shows from that file name. The build embeds a copy of the ELF for this, which is why it is built in two stages.
@@ -53,7 +55,7 @@ Before a dump starts, single or queued, its size is compared with the free space
 
 **Port:** the first port tried is `8081`, because the homebrew launcher normally holds `8080`. If it is busy the payload walks up to nine ports further and announces the one it settled on. Set `web_port` in `config.ini` to pick another.
 
-**Home-screen shortcut:** open **Menu > Settings** and press **Install** next to *Home-screen shortcut* to put an "App Dumper" tile on the console's home screen. The tile opens the web interface in the console's browser. It is a shortcut only: it does **not** start the payload, so load the payload first as usual. The tile remembers the port the web interface was using when it was installed; if that changes, press **Reinstall**. Installing is refused while a dump or a queue is running. To remove the tile, delete it from the home screen like any other title.
+**Home-screen shortcut:** by default (`home_tile = 1`), startup installs or updates the "App Dumper" tile on the console's home screen. Set `home_tile = 0` in `config.ini` to manage it manually; then open **Menu > Settings** and press **Install** next to *Home-screen shortcut*. The tile opens the web interface in the console's browser. It is a shortcut only: it does **not** start the payload, so load the payload first as usual. The tile remembers the port the web interface was using when it was installed; if that changes, reinstall it. Installing is refused while a dump or a queue is running. To remove the tile, delete it from the home screen like any other title.
 
 **Turning it off:** set `enable_webui = 0` to go back to the old behaviour (dump the running title immediately and exit). With `auto_start = 1` the payload dumps the running title right at launch *and* serves the web interface, so the dump can be watched or stopped and the switch can be turned off again.
 
@@ -95,15 +97,17 @@ export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 make
 ```
 
-You should get an ELF binary such as `ps5-app-dumper.elf`.
+You should get an ELF binary such as `ps5-app-dumper.elf`. The default `make` target also checks and normalizes the final ELF64 `PT_DYNAMIC` sizes against the unique `.dynamic` section after linking and stripping. The embedded stage-1 ELF is not modified by this check.
 
-The web console stands on **webhb**, the web-homebrew core that grew in this repository and is a project of its own now. It is not copied in here: `webhb.lock` pins a release (version, download URL, sha256), and the first `make` installs exactly that archive into `ext/webhb/` (`tools/get-webhb.sh`). With a webhb checkout next to this repository (`../webhb`) and nothing installed, the checkout is used instead; `make WEBHB_DIR=<path>` points anywhere else, `WEBHB_TARBALL=<file> tools/get-webhb.sh` installs from a local archive.
+With SDK v0.50, `readelf -lW` reports an RWE `PT_LOAD` containing `.text` in both stage 1 and the final ELF. This comes from `ldscripts/elf_x86_64.x` (`ph_text PT_LOAD FLAGS (0x7)`), not from `strip` or the normalizer. [elfldr v0.21](https://github.com/ps5-payload-dev/elfldr/blob/fe0b8bb337bd243ffd2ca073d702902cd70fb7e4/elfldr.c#L195-L245) copies the image and applies its load-time relocations before applying segment protections from `p_flags`. That does not establish that the SDK runtime or other launch paths can use RX instead of RWE. The build leaves segment permissions unchanged; PS5 runtime compatibility has not been verified by these checks.
+
+The web console uses **webhb**, a separate web-homebrew core. `webhb.lock` pins the expected release and checksum; `tools/get-webhb.sh` verifies the archive before installation. If that release is unavailable, the lock also pins a checksum-verified compatibility snapshot from commit `5c688a21fa4e439eba3dbe727bb411fd31e542f1`, with local compatibility changes for the automatic home-screen tile, this page's folder picker and its required QR-card fragment. It is an older snapshot, not a complete replacement for webhb 0.4.1. A neighbouring checkout (`../webhb`) or `make WEBHB_DIR=<path>` can be used instead; `WEBHB_TARBALL=<file> tools/get-webhb.sh` installs a local release archive.
 
 ---
 
 ### Working on it without a console
 
-`harness/` builds the web server, the dump job, the queue and the dump store for the host and runs them against a pretend console: `make -C harness run`, then open `http://127.0.0.1:8099/`. It needs no SDK. `make -C harness snapshot` records every route's answer and `make -C harness styles` the computed style of every element in every view - two ways to show that a change which was not meant to be seen cannot be seen. See `harness/README.md` for what it can and cannot show.
+`harness/` builds the web server, dump job, queue and dump store for the host and runs them against a pretend console: `make -C harness run`, then open `http://127.0.0.1:8099/`. It needs no SDK. `make -C harness host-test` runs the installer, EBOOT-helper, EBOOT API and route regressions without deploying a payload; `make -C harness snapshot` records every route's answer and `make -C harness styles` the computed style of every element in every view. See `harness/README.md` for limits: host tests do not establish PS5 firmware compatibility.
 
 ## Usage
 

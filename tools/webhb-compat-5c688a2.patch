@@ -1,0 +1,172 @@
+--- a/webhb/routes.c
++++ b/webhb/routes.c
+@@ -280,7 +280,12 @@ static void on_listening(int port)
+ {
+-    /* Said, not done: installing goes through the app-install service, and
+-       that only ever happens because the user asked for it. */
+-    if (tile_exists() && !tile_is_current(port))
++    /* Match the shared WHB_CFG_STD_TILE setting provided by newer webhb. */
++    if (whb_config_int("home_tile", 1) && !tile_is_current(port)) {
++        char err[160];
++        if (tile_install(port, err, sizeof(err)) == 0)
++            write_log(g_log_path, "Tile: home-screen shortcut installed/updated automatically");
++        else
++            write_log(g_log_path, "Tile: automatic install/update failed: %s", err);
++    } else if (tile_exists() && !tile_is_current(port))
+         write_log(g_log_path, "Tile: the home-screen shortcut is out of date - "
+                               "update it under Menu > Settings");
+ }
+--- a/webhb/webhb.mk
++++ b/webhb/webhb.mk
+@@ -33,1 +33,3 @@
+-	$(WHB_ROOT)/tools/inline.sh $(WHB_PAGE) $(WHB)/web | sed "s/@BUILD@/$(WHB_ID)/g" > $(WHB_OUT)/index.html
++	$(WHB_ROOT)/tools/inline.sh $(WHB_PAGE) $(WHB)/web > $(WHB_OUT)/index.raw.html
++	sed "s/@BUILD@/$(WHB_ID)/g" $(WHB_OUT)/index.raw.html > $(WHB_OUT)/index.html
++	rm -f $(WHB_OUT)/index.raw.html
+--- /dev/null
++++ b/webhb/web/qr-card.html
+@@ -0,0 +1 @@
++<!-- The pinned legacy WebHB snapshot does not implement the optional QR card. -->
+--- a/webhb/web/whb.js
++++ b/webhb/web/whb.js
+@@ -452,1 +452,111 @@
++function whbPickFolder(opts){
++  opts = opts || {};
++  var root = $("whb-picker"), list = $("pk-list"), drive = $("pk-drive");
++  if(!root || !list || !drive){ toast("Folder picker is unavailable.", "bad"); return; }
++  var drives = opts.drives ? opts.drives.slice() : [];
++  var mount = opts.mount || (drives[0] && drives[0].mount);
++  if(!mount){ toast("No writable drive is available.", "bad"); return; }
++  if(!drives.length) drives = [{mount:mount, label:mount}];
++  if(!drives.some(function(d){ return d.mount === mount; })) drives.unshift({mount:mount, label:mount});
++  var path = String(opts.path || ""), seq = 0, closed = false, focus = document.activeElement;
++  var title = $("pk-title"), note = $("pk-note"), driveRow = $("pk-drive-row");
++  var pathBox = $("pk-path"), dest = $("pk-dest"), nameBox = $("pk-name");
++  var useButton = $("pk-use"), createButton = $("pk-create");
++  var ready = false, creating = false;
++  function setReady(value){ ready = value; useButton.disabled = createButton.disabled = !value || creating; }
++  function updatePath(){
++    pathBox.textContent = mount + (path ? "/" + path : "");
++    dest.textContent = opts.leaf ? "Move " + opts.leaf + " here" : pathBox.textContent;
++  }
++  function close(){
++    if(closed) return;
++    closed = true; seq++; drive.disabled = useButton.disabled = createButton.disabled = false;
++    root.hidden = true; root.style.display = "none"; root.setAttribute("aria-hidden", "true");
++    document.removeEventListener("keydown", onKey);
++    if(focus && focus.focus) focus.focus();
++  }
++  function use(){
++    var m = mount, p = path, callback = opts.onUse;
++    close();
++    if(callback) callback(m, p);
++  }
++  function addRow(label, kind, value){
++    var button = document.createElement("button");
++    button.type = "button"; button.className = "pk-row" + (kind === "up" ? " up" : "");
++    button.setAttribute("data-pk-action", kind);
++    if(value !== undefined) button.setAttribute("data-pk-name", value);
++    button.textContent = label; list.appendChild(button);
++  }
++  function render(dirs){
++    list.innerHTML = "";
++    if(path) addRow("↑  ..", "up");
++    if(!dirs.length){
++      var empty = document.createElement("div");
++      empty.className = "pk-empty"; empty.textContent = "No folders here."; list.appendChild(empty);
++    }
++    dirs.forEach(function(dir){ addRow("▸  " + dir, "dir", dir); });
++    updatePath();
++  }
++  function load(){
++    var request = ++seq, token = accessToken();
++    setReady(false); updatePath();
++    list.textContent = "Loading folders…";
++    var url = WHB_API + "/browse?mount=" + encodeURIComponent(mount) + "&path=" + encodeURIComponent(path);
++    if(token) url += "&token=" + encodeURIComponent(token);
++    api(url).then(function(result){
++      if(closed || request !== seq) return;
++      mount = result.mount || mount; path = result.path || "";
++      render(result.dirs || []);
++      setReady(true);
++    }, function(error){
++      if(closed || request !== seq) return;
++      list.textContent = error.message; updatePath();
++    });
++  }
++  function onKey(event){ if(event.key === "Escape" || event.keyCode === 27) close(); }
++  title.textContent = opts.title || "Choose a folder";
++  note.textContent = opts.note || (opts.leaf ? "Choose where to move " + opts.leaf + "." : "");
++  note.hidden = !note.textContent;
++  useButton.textContent = opts.useLabel || "Use this folder";
++  createButton.textContent = opts.createLabel || "Create & use";
++  drive.innerHTML = "";
++  drives.forEach(function(item){
++    var option = document.createElement("option");
++    option.value = item.mount; option.textContent = item.label || item.mount; drive.appendChild(option);
++  });
++  drive.value = mount; driveRow.hidden = drives.length < 2;
++  drive.onchange = function(){
++    if(closed || creating) return;
++    mount = drive.value;
++    path = typeof opts.startPath === "function" ? String(opts.startPath(mount) || "") : "";
++    load();
++  };
++  list.onclick = function(event){
++    if(closed || creating) return;
++    var button = event.target;
++    while(button && button !== list && !button.getAttribute("data-pk-action")) button = button.parentNode;
++    if(!button || button === list) return;
++    var action = button.getAttribute("data-pk-action");
++    if(action === "up") path = path.indexOf("/") < 0 ? "" : path.slice(0, path.lastIndexOf("/"));
++    else if(action === "dir") path = path ? path + "/" + button.getAttribute("data-pk-name") : button.getAttribute("data-pk-name");
++    else return;
++    load();
++  };
++  useButton.onclick = function(){ if(!closed && ready && !creating) use(); };
++  $("pk-close").onclick = close; $("pk-cancel").onclick = close;
++  createButton.onclick = function(){
++    if(closed || !ready || creating) return;
++    var name = nameBox.value.replace(/^\s+|\s+$/g, "");
++    if(!name){ toast("Enter a folder name.", "bad"); nameBox.focus(); return; }
++    creating = drive.disabled = true; setReady(false);
++    post(WHB_API + "/mkdir", {mount:mount, path:path, name:name}).then(function(result){
++      if(closed) return;
++      nameBox.value = ""; path = result.path || path; use();
++    }, function(error){ if(!closed){ creating = drive.disabled = false; setReady(true); toast(error.message, "bad"); } });
++  };
++  root.onclick = function(event){ if(event.target === root) close(); };
++  root.hidden = false; root.style.display = "flex"; root.setAttribute("aria-hidden", "false");
++  document.addEventListener("keydown", onKey);
++  load();
++}
+ function whbBoot(){
+--- /dev/null
++++ b/webhb/web/picker.html
+@@ -0,0 +1,26 @@
++<div class="picker" id="whb-picker" hidden style="display:none" aria-hidden="true">
++  <div class="picker-box" role="dialog" aria-modal="true" aria-labelledby="pk-title">
++    <div class="picker-head">
++      <span id="pk-title">Choose a folder</span>
++      <span class="spacer"></span>
++      <button type="button" class="ghost act" id="pk-close">Close</button>
++    </div>
++    <div class="picker-path" id="pk-note" hidden style="white-space:normal;line-height:1.5"></div>
++    <div class="picker-path" id="pk-drive-row" hidden>
++      <label for="pk-drive">Destination drive</label>
++      <select id="pk-drive"></select>
++    </div>
++    <div class="picker-path" id="pk-path"></div>
++    <div class="picker-list" id="pk-list" role="list"></div>
++    <div class="picker-new">
++      <input type="text" id="pk-name" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="New folder name">
++      <button type="button" class="mini" id="pk-create">Create &amp; use</button>
++    </div>
++    <div class="picker-foot">
++      <span class="picker-dest" id="pk-dest"></span>
++      <span class="spacer"></span>
++      <button type="button" class="act ghost" id="pk-cancel">Cancel</button>
++      <button type="button" class="act go" id="pk-use">Use this folder</button>
++    </div>
++  </div>
++</div>

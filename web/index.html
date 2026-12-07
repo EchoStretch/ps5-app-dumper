@@ -813,6 +813,8 @@ function renderApps(){
           /* DLC installed, none mounted: say why there is nothing to dump instead of hiding the button */
           : known && known.addcont && known.addcont.length ? '<button class="mini" type="button" data-nodlc="' + known.addcont.length +
           '" style="margin-right:6px;opacity:.5">Dump DLC</button>' : "") +
+        (!a.isPs4 ? '<button class="mini" type="button" data-ebootonly="' + esc(a.dir) +
+          '" title="Copy and decrypt only this PS5 title’s eboot.bin" style="margin-right:6px">EBOOT only</button>' : "") +
         (known && state.canLaunch ? '<button class="mini" type="button" data-queue="' + esc(a.titleId) + '"></button>' : "") +
       '</div>' + (state.dlcPick === a.dir ? dlcPickPanel(a, known) : "") + '</div>';
   });
@@ -847,6 +849,12 @@ function renderApps(){
     el.addEventListener("click", function(e){
       e.stopPropagation();
       dumpDlcOnly(el, el.getAttribute("data-dlconly"));
+    });
+  });
+  Array.prototype.forEach.call(box.querySelectorAll("[data-ebootonly]"), function(el){
+    el.addEventListener("click", function(e){
+      e.stopPropagation();
+      startEbootOnly(el, el.getAttribute("data-ebootonly"));
     });
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-nodlc]"), function(el){
@@ -933,6 +941,41 @@ function startDlcDump(btn, dir, names){
     updateAction();
     toast("Dumping " + (names ? names.length : 1) + " DLC", "ok");
   }).catch(function(e){ toast(e.message, "bad"); }).then(function(){ btn.disabled = false; });
+}
+function startEbootOnly(btn, dir){
+  if(whb.busy){ toast("A dump is running already.", "bad"); return; }
+  if(!state.target){ toast("Select a destination drive first.", "bad"); return; }
+
+  var request = {app: dir, target: state.target, only: "eboot"};
+  var replacing = btn.classList.contains("arm");
+  if(replacing) request.overwrite = 1;
+  clearTimeout(btn.ebootOverwriteTimer);
+  btn.classList.remove("arm");
+  btn.textContent = "EBOOT only";
+  btn.disabled = true;
+
+  post("/api/dump", request).then(function(d){
+    whb.busy = true;
+    state.job = d.job;
+    renderJob(d.job);
+    updateAction();
+    toast("Copying/decrypting only eboot.bin", "ok");
+  }).catch(function(e){
+    if(e.body && e.body.exists){
+      btn.disabled = false;
+      btn.classList.add("arm");
+      btn.textContent = "Replace EBOOT?";
+      toast(e.message + ". Press again within six seconds to replace only this file.", "bad");
+      btn.ebootOverwriteTimer = setTimeout(function(){
+        btn.classList.remove("arm");
+        btn.textContent = "EBOOT only";
+        updateAction();
+      }, 6000);
+      return;
+    }
+    toast(e.message, "bad");
+    updateAction();
+  }).then(function(){ btn.disabled = false; });
 }
 
 /* ---------------- rendering: installed titles ---------------- */

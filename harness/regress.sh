@@ -7,17 +7,25 @@
 set -u
 SIM="$1"; OUT="$2"; PORT="${3:-8099}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; RUN="$HERE/out/run"; B="http://127.0.0.1:$PORT"
+PID=""
+cleanup() {
+    if [ -n "$PID" ]; then
+        kill "$PID" 2>/dev/null || true
+        wait "$PID" 2>/dev/null || true
+        PID=""
+    fi
+}
+trap cleanup EXIT HUP INT TERM
 
-pkill -f "$SIM" 2>/dev/null; sleep 0.5
-# A simulator left over from `make run` goes by another command line and
-# survives the line above. Ours would then move one port up, and the old one
-# would answer every question here - with whatever state it has gathered.
+# Refuse to interfere with a server started separately by `make run`.
 if curl -s -m 2 -o /dev/null "$B/api/status"; then
-    echo "something already answers on $B - stop it first (make run left open?)" >&2; exit 1
+    echo "something already answers on $B - stop it first (make run left open?)" >&2
+    exit 1
 fi
 # the pretend drive and the pretend console storage both start empty
 rm -rf "$RUN/usb0" "$RUN/data"; mkdir -p "$RUN/usb0"
-( cd "$RUN" && "$SIM" usb0 "$PORT" > "$RUN/sim.log" 2>&1 & )
+( cd "$RUN" && exec "$SIM" usb0 "$PORT" > "$RUN/sim.log" 2>&1 ) &
+PID=$!
 for i in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null "$B/api/status" && break; sleep 0.4; done
 
 norm() { sed -E 's/"(started|finished|now|copyStarted|seq)":[0-9]+/"\1":N/g; s/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}/STAMP/g'; }
@@ -64,5 +72,5 @@ q() {
   q POST /api/whb/quit ""
 } > "$OUT" 2>&1
 
-sleep 1; pkill -f "$SIM" 2>/dev/null
+sleep 1
 echo "$(grep -c '^###' "$OUT") requests -> $OUT"

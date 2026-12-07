@@ -23,12 +23,14 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <time.h>
+#include <fcntl.h>
 
 #include "app_scan.h"
 #include "app_launch.h"
 #include "routes.h"
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
+#include "eboot_only.h"
 #include "shadowmount.h"
 #include "utils.h"
 
@@ -327,6 +329,47 @@ int dump_dlc_folder(const char *s, const char *name, const char *title_id, const
 
 int dump_ps5_ppsa_app(const char *s, const char *dir, const char *dest, int a, int b, int c)
 { (void)s; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
+
+int ps5_eboot_source_size(const char *sandbox, const char *app_folder, uint64_t *size)
+{
+    (void)sandbox;
+    if (!app_folder || strncmp(app_folder, "PPSA", 4) != 0 || !size) return -1;
+    *size = 8;
+    return 0;
+}
+
+static int fake_decrypt_eboot(const char *src, const char *dst, void *ctx)
+{
+    (void)src; (void)ctx;
+    unsigned char elf[64] = {0x7f, 'E', 'L', 'F', 2, 1, 1};
+    elf[20] = 1;
+    elf[52] = 64;
+    int fd = open(dst, O_WRONLY | O_TRUNC);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, elf, sizeof(elf));
+    int rc = (n == (ssize_t)sizeof(elf) && fsync(fd) == 0) ? 0 : -1;
+    if (close(fd) != 0) rc = -1;
+    return rc;
+}
+
+int dump_ps5_ppsa_eboot_file(const char *sandbox, const char *app_folder, const char *dst_path)
+{
+    (void)sandbox;
+    if (!app_folder || strncmp(app_folder, "PPSA", 4) != 0 || !dst_path) return -1;
+    char src[1024];
+    int n = snprintf(src, sizeof(src), "%s.source.XXXXXX", dst_path);
+    if (n < 0 || (size_t)n >= sizeof(src)) return -1;
+    int fd = mkstemp(src);
+    if (fd < 0) return -1;
+    static const unsigned char self[] = {'S', 'C', 'E', 0, 1, 2, 3, 4};
+    ssize_t wrote = write(fd, self, sizeof(self));
+    int rc = wrote == (ssize_t)sizeof(self) ? 0 : -1;
+    if (close(fd) != 0) rc = -1;
+    if (rc == 0) rc = eboot_only_dump_file(src, dst_path, NULL, fake_decrypt_eboot, NULL);
+    unlink(src);
+    if (rc == 0) total_bytes_copied = 64;
+    return rc;
+}
 
 /* ------------------------------------------------------------------ */
 /*  Notifications and the home-screen tile                             */
