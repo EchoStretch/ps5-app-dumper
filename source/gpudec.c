@@ -58,12 +58,9 @@ static long boot_time(void)
 #define USED_FILE GPUDEC_WORK "/last-boot"
 
 /* Starting the GPU libraries over and over broke the graphics of a 13.60
-   console, which only a restart cured. How often 14.10 takes it is being
-   tried; a run that did not end cleanly is the last one either way. */
-#ifndef GPUDEC_RUNS_PER_BOOT
-#define GPUDEC_RUNS_PER_BOOT 5
-#endif
-
+   console, which only a restart cured. 14.10 has taken several runs per boot
+   so far, so they are counted for the log but not limited; a run that did not
+   end cleanly is the last one until a restart. */
 extern const unsigned char gpudec_elf[];
 extern const size_t gpudec_elf_len;
 
@@ -86,7 +83,7 @@ int gpudec_used(void)
             g_failed |= failed;
         }
     }
-    return g_failed || g_runs >= GPUDEC_RUNS_PER_BOOT;
+    return g_failed;
 }
 
 /* Written as failed before a run and as clean after it, so that one which
@@ -339,6 +336,7 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
         int s = start_helper(err, err_size);
         if (s >= 0) {
             g_runs++;
+            write_log(g_log_path, "GPU decrypt: run %d since the console was started", g_runs);
             mark(1);
             for (;;) {
                 struct pollfd pf = { .fd = s, .events = POLLIN };
