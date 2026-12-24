@@ -139,5 +139,8 @@ int title_installed_percent(const char *title_id);
 /* See library_entry_t.install_pending and .playgo. */
 int title_install_pending(const char *title_id);
 int title_playgo_status(const char *title_id, playgo_status_t *st);
+/* How many of the 64 KiB blocks in this range of its app.pkg never arrived, -1
+   when that cannot be told. */
+int title_blocks_missing(const char *title_id, uint64_t offset, uint64_t size);
 
 #endif /* APP_SCAN_H */

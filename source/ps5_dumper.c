@@ -27,6 +27,7 @@ along with this program; see the file COPYING. If not, see
 #include "utils.h"
 
 #include "gpudec.h"
+#include "playgo_skip.h"
 
 extern int decrypt_all(const char *src_game, const char *dst_game,
                        int do_elf2fself, int do_backport, int is_ps4);
@@ -90,6 +91,16 @@ int dump_ps5_ppsa_app(
         }
     }
 
+    char sce_sys[1100];
+    snprintf(sce_sys, sizeof(sce_sys), "%s/sce_sys", dst_game);
+    int left_out = playgo_skip_load(ppsa_short, sce_sys, src_game);
+    if (left_out > 0)
+        write_log(logpath, "%d files are of chunks this console never installed, they are left out", left_out);
+    else if (left_out < 0) {
+        write_log(g_log_path, "Parts of %s were never installed, and it cannot be told which files those are", ppsa_short);
+        if (gpudec_available()) return DUMP_PARTS_UNKNOWN;
+    }
+
     /* ------------------- 2. RESET PROGRESS GLOBALS ------------------- */
     progress_thread_run = 0;
     if (progress_thread) {
@@ -103,6 +114,7 @@ int dump_ps5_ppsa_app(
 
     /* ------------------- 3. CALCULATE TOTAL SIZE ------------------- */
     size_walker(src_game, &folder_size_current);
+    if (folder_size_current > playgo_skip_bytes()) folder_size_current -= playgo_skip_bytes();
     if (folder_size_current == 0) {
         write_log(logpath, "Warning: No files found in %s", src_game);
         return -1;

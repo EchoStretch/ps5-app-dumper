@@ -28,7 +28,7 @@ along with this program; see the file COPYING. If not, see
 #include "sums.h"
 #include "utils.h"
 
-enum { AS_COPIED, EXECUTABLE, FAILED };
+enum { AS_COPIED, EXECUTABLE, FAILED, NOT_HERE };
 typedef struct { char *path; int seq; uint8_t state, hash[32]; } sum_t;
 
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
@@ -95,6 +95,7 @@ void sums_add_buffer(const char *path, const void *data, size_t size)
 }
 
 void sums_fail(const char *path) { put(path, FAILED, NULL); }
+void sums_skip(const char *path) { put(path, NOT_HERE, NULL); }
 
 static int by_path(const void *a, const void *b)
 {
@@ -179,6 +180,7 @@ int sums_write(const char *dest, void (*step)(const char *what, int done, int to
             write_log(g_log_path, "Checksums: %s could not be read back", s->path);
             s->state = FAILED;
         }
+        if (s->state == NOT_HERE) { fprintf(f, "# NOT INSTALLED %s\n", slash + 1); continue; }
         if (s->state == FAILED) { fprintf(f, "# FAILED %s\n", slash + 1); failed++; continue; }
         for (int b = 0; b < 32; b++) fprintf(f, "%02x", s->hash[b]);
         fprintf(f, "  %s\n", slash + 1);

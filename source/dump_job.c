@@ -31,6 +31,7 @@ along with this program; see the file COPYING. If not, see
 #include "gpudec.h"
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
+#include "playgo_skip.h"
 #include "selflist.h"
 #include "sums.h"
 #include "utils.h"
@@ -324,7 +325,8 @@ static void *worker(void *arg)
     }
 
     /* Last of all, as the game gets closed for it. */
-    char note[160] = "";
+    char note[240] = "";
+    if (copy_stalled) rc = -1;
     if (gpudec && rc == 0 && !abort_requested()) {
         gpudec_result_t dec;
         char why[96], dump[1024], patch[1024] = "";
@@ -358,8 +360,20 @@ static void *worker(void *arg)
     if (rc == 0 && !abort_requested() && sums_write(req->dest, set_step) < 0 && !abort_requested())
         write_log(g_log_path, "Checksums: no complete list for this dump");
     sums_reset(0);
+    if (playgo_skip_count())
+        snprintf(note + strlen(note), sizeof(note) - strlen(note), " - left out %d files this console never installed", playgo_skip_count());
+    playgo_skip_reset();
 
-    if (abort_requested()) {
+    if (copy_stalled) {
+        info.state = "failed";
+        write_log(g_log_path, "STALLED: %s", current_copied);
+        finish(JOB_FAILED, "The PS5 stopped answering while copying a file. Restart it now, from its own menu");
+        printf_notification("Dump failed: a file could not be read.\nRestart the PS5 now.");
+    } else if (rc == DUMP_PARTS_UNKNOWN) {
+        info.state = "failed";
+        finish(JOB_FAILED, "Parts of this game were never installed, usually other languages, and the dumper cannot tell "
+                           "which files those are. Nothing was copied: reading them can hang the PS5");
+    } else if (abort_requested()) {
         info.state = "aborted";
         finish(JOB_ABORTED, "Dump stopped, %s is incomplete", req->dest);
         printf_notification("Dump stopped by user");
@@ -415,6 +429,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     if (!app_dir || !mount || !cfg) FAIL("missing parameters");
     if (job_is_active())            FAIL("a dump is already running");
     if (dumplib_move_active())      FAIL("a dump is being moved - wait for that to finish");
+    if (copy_stalled)               FAIL("the PS5 stopped answering during the last copy - restart it first");
     if (target_is_known(mount) != 0) FAIL("unknown destination");
 
     /* A title can be played long before all of it is on the console; a dump
@@ -434,6 +449,9 @@ static int job_start_ex(const char *app_dir, const char *mount,
                                            "incomplete, wait until it is done", id, installed);
                 FAIL(why);
             }
+            /* a PS4 package does not say which files are not here */
+            if (gpudec_available() && !strncmp(id, "CUSA", 4))
+                FAIL("only part of this game is installed, and reading the rest can hang the PS5 - install all of it first");
             playgo_status_t pg;
             if (title_playgo_status(id, &pg) == 0 && pg.wanted < pg.chunks)
                 write_log(g_log_path, "%s: %d %% here, the install is over; this console wants %d of %d chunks, "
@@ -506,6 +524,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     total_bytes_copied  = 0;
     copy_failed_count   = 0;
     selflist_reset();
+    playgo_skip_reset();
     sums_reset(1);
     copy_start_time     = 0;
     current_copied[0]   = '\0';

@@ -28,6 +28,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/aio.h>
 #include <errno.h>
 
+#include "playgo_skip.h"
 #include "selflist.h"
 #include "sha256.h"
 #include "sums.h"
@@ -296,80 +297,78 @@ static int fs_ncopy(int fd_in, int fd_out, size_t size, SHA256_CTX *sum)
     return 0;
 }
 
+int copy_stalled = 0;
+
+/* Waits for one transfer, but not for ever: a file whose data the console does
+   not have can leave a read pending for good. 0 when it is over, -1 when it is
+   given up - the system may still write to its buffer then. */
+#define STALL_SECONDS 120
+static int aio_wait_bounded(struct aiocb *cb)
+{
+  const struct aiocb *list[1] = { cb };
+  const struct timespec second = { .tv_sec = 1 };
+  for(int i=0; i<STALL_SECONDS; i++) {
+    if(aio_error(cb) != EINPROGRESS) return 0;
+    /* a stop waits a little for what is under way, not for all of it */
+    if(abort_requested() && i >= 15) break;
+    aio_suspend(list, 1, &second);
+  }
+  if(aio_error(cb) != EINPROGRESS) return 0;
+  if(aio_cancel(cb->aio_fildes, cb) == AIO_CANCELED) aio_return(cb);
+  else copy_stalled = 1;
+  errno = ETIMEDOUT;
+  return -1;
+}
+
+typedef struct { struct aiocb r, w; } copy_cb_t;
+
 static int fs_ncopy_large(int src, int dst, size_t size, SHA256_CTX *sum)
 {
-  struct aiocb aior = {
-    .aio_fildes = src,
-    .aio_nbytes = BUF_SIZE,
-    .aio_offset = 0
-  };
-  struct aiocb aiow = {
-    .aio_fildes = dst,
-    .aio_nbytes = BUF_SIZE,
-    .aio_offset = 0
-  };
   size_t copied = 0;
-  void* buf;
-  ssize_t n;
+  copy_cb_t *cb = calloc(1, sizeof(*cb));
+  void *buf = malloc(BUF_SIZE);
+  int ret = -1;
 
-  if(!(buf=malloc(BUF_SIZE))) {
-    return -1;
-  }
-
-  aior.aio_buf = buf;
+  if(!buf || !cb) goto done;
 
   while(copied < size) {
-    if(abort_requested()) {
-      free(buf);
-      errno = ECANCELED;
-      return -1;
-    }
+    size_t n = size - copied < BUF_SIZE ? size - copied : BUF_SIZE;
+    if(abort_requested()) { errno = ECANCELED; goto done; }
 
-    if(copied + aior.aio_nbytes > size) {
-      aior.aio_nbytes = size - copied;
-    }
+    memset(&cb->r, 0, sizeof(cb->r));
+    cb->r.aio_fildes = src;
+    cb->r.aio_buf    = buf;
+    cb->r.aio_nbytes = n;
+    cb->r.aio_offset = (off_t)copied;
+    if(aio_read(&cb->r) < 0) goto done;
+    if(aio_wait_bounded(&cb->r)) return -1;    /* buf and cb stay the system's */
+    ssize_t got = aio_return(&cb->r);
+    if(got < 0) goto done;
+    if((size_t)got != n) { errno = 0; goto done; }
 
-    if(aio_read(&aior) < 0) {
-      free(buf);
-      return -1;
-    }
-
-    aio_suspend(&(const struct aiocb*){&aior}, 1, 0);
-    if((n=aio_return(&aior)) < 0) {
-      free(buf);
-      return -1;
-    }
-
-    if(n != aior.aio_nbytes) {
-      free(buf);
-      return -1;
-    }
-
-    aiow.aio_buf = aior.aio_buf;
-    aiow.aio_nbytes = n;
-
-    if(aio_write(&aiow) < 0) {
-      free(buf);
-      return -1;
-    }
-
+    memset(&cb->w, 0, sizeof(cb->w));
+    cb->w.aio_fildes = dst;
+    cb->w.aio_buf    = buf;
+    cb->w.aio_nbytes = n;
+    cb->w.aio_offset = (off_t)copied;
+    if(aio_write(&cb->w) < 0) goto done;
     if(sum) sha256_update(sum, buf, n);     /* while the drive is busy */
-    aio_suspend(&(const struct aiocb*){&aiow}, 1, 0);
-    ssize_t put = aio_return(&aiow);
-    if(put != n) {      /* a full or failing drive can take part of a block */
-      free(buf);
-      if(put >= 0) errno = EIO;
-      return -1;
-    }
+    if(aio_wait_bounded(&cb->w)) return -1;
+    ssize_t put = aio_return(&cb->w);
+    if(put < 0) goto done;
+    if((size_t)put != n) { errno = EIO; goto done; }    /* a full or failing drive can take part of a block */
 
-    aior.aio_offset += n;
-    aiow.aio_offset += n;
-	copied += n;
+    copied += n;
     total_bytes_copied += n;
   }
+  ret = 0;
 
+done:;
+  int err = errno;
   free(buf);
-  return 0;
+  free(cb);
+  errno = err;
+  return ret;
 }
 
 int fs_copy_file(const char *src, const char *dst)
@@ -405,6 +404,11 @@ int fs_copy_file(const char *src, const char *dst)
     }
 
 cleanup:
+    if (copy_stalled && ret != 0) {
+        /* closing a file with a transfer pending can hang as well */
+        if (sum) sums_fail(dst);
+        return ret;
+    }
     if (dst_fd >= 0 && close(dst_fd) != 0) ret = -1;
     if (src_fd >= 0) close(src_fd);
     if (sum && ret == 0) {
@@ -454,11 +458,16 @@ void copy_dir_recursive_tracked(const char *src, const char *dst)
 
     while ((dp = readdir(d)) != NULL)
     {
-        if (abort_requested()) break;
+        if (abort_requested() || copy_stalled) break;
         if (!strcmp(dp->d_name, ".") || !strcmp(dp->d_name, "..")) continue;
 
         snprintf(src_path, sizeof(src_path), "%s/%s", src, dp->d_name);
         snprintf(dst_path, sizeof(dst_path), "%s/%s", dst, dp->d_name);
+        if (playgo_skip(src_path)) {
+            write_log(g_log_path, "Not installed on this console, left out: %s", src_path);
+            sums_skip(dst_path);
+            continue;
+        }
 
         if (stat(src_path, &st) == 0)
         {

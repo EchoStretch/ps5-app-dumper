@@ -21,6 +21,9 @@ along with this program; see the file COPYING. If not, see
    under its content id, and leaves an info file with it. Returns 0. */
 int dump_dlc_folder(const char *sandbox, const char *name, const char *title_id, const char *dest);
 
+/* returned when files are missing on the console and it is not known which */
+#define DUMP_PARTS_UNKNOWN (-4)
+
 int dump_ps5_ppsa_app(
     const char *sandbox,
     const char *app_folder,

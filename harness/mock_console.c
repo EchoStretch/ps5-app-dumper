@@ -196,6 +196,7 @@ int title_drop_mount_link(const char *id, const char *target)
 int title_installed_percent(const char *id) { return (id && !strcmp(id, "CUSA00900")) ? 63 : (id && !strcmp(id, "PPSA04567")) ? 73 : 100; }
 /* Bloodborne is still arriving; Spider-Man wants 7 of 21 chunks and has them */
 int title_install_pending(const char *id) { return id && !strcmp(id, "CUSA00900"); }
+int title_blocks_missing(const char *id, uint64_t offset, uint64_t size) { (void)id; (void)offset; (void)size; return -1; }
 int title_playgo_status(const char *id, playgo_status_t *st) { if (!id || strcmp(id, "PPSA04567")) return -1; st->chunks = 21; st->wanted = 7; st->here = 7; return 0; }
 
 /* up two seconds after its launch, and never mounted */

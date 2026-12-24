@@ -47,7 +47,7 @@ def walk(root):
 
 
 def read_list(path):
-    sums, failed, ended = {}, [], None
+    sums, failed, absent, ended = {}, [], [], None
     with open(path, encoding="utf-8", errors="surrogateescape", newline="\n") as f:
         if f.readline().rstrip("\r\n") != HEAD:
             raise ValueError("not a list of ps5-app-dumper")
@@ -55,6 +55,8 @@ def read_list(path):
             line = line.rstrip("\r\n")
             if line.startswith("# FAILED "):
                 failed.append(line[9:])
+            elif line.startswith("# NOT INSTALLED "):
+                absent.append(line[16:])
             elif line.startswith("# end "):
                 ended = [int(x) for x in line.split()[2:4]]
             elif not line.startswith("#"):
@@ -66,7 +68,7 @@ def read_list(path):
                 sums[rel] = digest
     if ended != [len(sums), len(failed)]:
         raise ValueError("the list itself is cut short")
-    return sums, failed
+    return sums, failed, absent
 
 
 class Progress:
@@ -199,7 +201,7 @@ def check(root, jobs):
     if not os.path.exists(root + ".sha256"):
         return None if quick(root, files, jobs) else False
     try:
-        sums, failed = read_list(root + ".sha256")
+        sums, failed, absent = read_list(root + ".sha256")
     except (OSError, ValueError) as e:
         print("  The checksum list cannot be used: %s" % e)
         return False
@@ -222,6 +224,7 @@ def check(root, jobs):
     show("MISSING", missing)
     show("CANNOT BE READ", unread)
     show("THE DUMPER COULD NOT COPY", failed)
+    show("Note, never installed on the PS5 and left out", absent)
     show("Note, fake-signed later and fine underneath", signed)
     show("Note, still encrypted or fake-signed", set(locked) - set(signed))
     show("Note, not in the list and not checked",

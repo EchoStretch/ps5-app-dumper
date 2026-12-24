@@ -263,7 +263,7 @@ static int process_item(int index)
 
     /* nor is a game opened that could not be decrypted: the ones after it
        would fare no better */
-    if (gpudec_available() && g_queue_cfg[index].enable_decrypter && gpudec_used()) {
+    if (copy_stalled || (gpudec_available() && g_queue_cfg[index].enable_decrypter && gpudec_used())) {
         write_log(g_log_path, "Queue: the PS5 has to be restarted before %s", title_id);
         set_item(index, QITEM_FAILED, "restart the PS5 first, then queue it again");
         printf_notification("Dump queue stopped:\nrestart the PS5, then queue the rest again.");

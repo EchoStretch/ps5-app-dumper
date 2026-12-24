@@ -642,6 +642,36 @@ static int pbm_percent(const char *path)
     return pct;
 }
 
+int title_blocks_missing(const char *title_id, uint64_t offset, uint64_t size)
+{
+    if (!is_title_id(title_id)) return -1;
+    FILE *f = NULL;
+    for (int r = 0; g_app_roots[r].path && !f; r++) {
+        char path[320];
+        snprintf(path, sizeof(path), "%s/%s/app.pbm", g_app_roots[r].path, title_id);
+        f = fopen(path, "rb");
+    }
+    if (!f) return -1;
+
+    unsigned char head[PBM_HEADER];
+    int missing = -1;
+    if (fread(head, 1, sizeof(head), f) == sizeof(head) && memcmp(head, "pdbm", 4) == 0) {
+        const uint64_t blocks = (uint32_t)head[0x22] | ((uint32_t)head[0x23] << 8) |
+                                ((uint32_t)head[0x24] << 16) | ((uint32_t)head[0x25] << 24);
+        const uint64_t first = offset >> 16, end = (offset + size + 0xffff) >> 16;
+        if (first <= end && end <= blocks && fseek(f, (long)(PBM_HEADER + first / 8), SEEK_SET) == 0) {
+            int byte = 0;
+            missing = 0;
+            for (uint64_t i = first; i < end; i++) {
+                if ((i == first || i % 8 == 0) && (byte = fgetc(f)) == EOF) { missing = -1; break; }
+                if (!(byte & (0x80 >> (i % 8)))) missing++;
+            }
+        }
+    }
+    fclose(f);
+    return missing;
+}
+
 /* The listing is polled; the bitmap is only read again when it changed. */
 static struct { char id[16]; time_t mtime; off_t size; int pct; } g_pbm_cache[64];
 static pthread_mutex_t g_pbm_mtx = PTHREAD_MUTEX_INITIALIZER;
