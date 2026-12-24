@@ -54,6 +54,13 @@ static int decrypt_and_process_all(const char *input_dir, const char *output_dir
 int decrypt_all(const char *src_game, const char *dst_game,
                 int do_elf2fself, int do_backport, int is_ps4)
 {
+    if (selfpager_blocked()) {
+        write_log(g_log_path, "Decryption skipped: it crashes the console on firmware 14.00 and later. "
+                              "The files were copied, the executables stay encrypted.");
+        printf_notification("Decryption skipped: not safe on this firmware.\nExecutables stay encrypted.");
+        return DECRYPT_ERROR_UNSUPPORTED_FW;
+    }
+
     g_total_files = count_files_recursive(src_game);
     g_current_file = 0;
 
@@ -266,7 +273,10 @@ static int decrypt_and_process_all(const char *input_dir, const char *output_dir
         printf_notification(msg);
 
         /* PROCESS FULLY */
-        process_file(in_path, out_path, root_dst, do_elf2fself, do_backport, is_ps4);
+        write_log(g_log_path, "Decrypt %d/%d: %s", g_current_file, g_total_files, in_path);
+        int res = process_file(in_path, out_path, root_dst, do_elf2fself, do_backport, is_ps4);
+        write_log(g_log_path, "Decrypt %d/%d: result %d%s", g_current_file, g_total_files, res,
+                  res == DECRYPT_ERROR_INPUT_NOT_SELF ? " (not a SELF, left as copied)" : "");
     }
 
     closedir(dir);

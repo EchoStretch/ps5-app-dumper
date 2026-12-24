@@ -51,6 +51,9 @@ static void json_job(sb_t *sb, const job_status_t *job)
     sb_json_str(sb, job->current_file);
     sb_puts(sb, ",\"message\":");
     sb_json_str(sb, job->message);
+    if (job->step)
+        sb_printf(sb, ",\"step\":{\"done\":%d,\"total\":%d,\"started\":%lld}",
+                  job->step_done, job->step_total, (long long)job->step_started);
     sb_printf(sb, ",\"totalBytes\":%llu,\"copiedBytes\":%llu,"
                   "\"started\":%lld,\"copyStarted\":%lld,\"finished\":%lld,\"now\":%lld}",
               (unsigned long long)job->total_bytes,

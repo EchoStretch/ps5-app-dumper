@@ -28,6 +28,9 @@ along with this program; see the file COPYING. If not, see
 #include <sys/aio.h>
 #include <errno.h>
 
+#include "selflist.h"
+#include "sha256.h"
+#include "sums.h"
 #include "utils.h"
 #include "webhb.h"
 
@@ -272,7 +275,7 @@ static int fs_nwrite(int fd, const void *buf, size_t n)
     return 0;
 }
 
-static int fs_ncopy(int fd_in, int fd_out, size_t size)
+static int fs_ncopy(int fd_in, int fd_out, size_t size, SHA256_CTX *sum)
 {
     char buf[0x4000];
     size_t copied = 0;
@@ -285,6 +288,7 @@ static int fs_ncopy(int fd_in, int fd_out, size_t size)
 
         if (fs_nread(fd_in, buf, n)) return -1;
         if (fs_nwrite(fd_out, buf, n)) return -1;
+        if (sum) sha256_update(sum, (uint8_t *)buf, n);
 
         total_bytes_copied += n;
         copied += n;
@@ -292,7 +296,7 @@ static int fs_ncopy(int fd_in, int fd_out, size_t size)
     return 0;
 }
 
-static int fs_ncopy_large(int src, int dst, size_t size)
+static int fs_ncopy_large(int src, int dst, size_t size, SHA256_CTX *sum)
 {
   struct aiocb aior = {
     .aio_fildes = src,
@@ -349,9 +353,12 @@ static int fs_ncopy_large(int src, int dst, size_t size)
       return -1;
     }
 
+    if(sum) sha256_update(sum, buf, n);     /* while the drive is busy */
     aio_suspend(&(const struct aiocb*){&aiow}, 1, 0);
-    if(aio_return(&aiow) < 0) {
+    ssize_t put = aio_return(&aiow);
+    if(put != n) {      /* a full or failing drive can take part of a block */
       free(buf);
+      if(put >= 0) errno = EIO;
       return -1;
     }
 
@@ -370,6 +377,9 @@ int fs_copy_file(const char *src, const char *dst)
     struct stat st;
     int src_fd = -1, dst_fd = -1;
     int ret = -1;
+    SHA256_CTX ctx, *sum = sums_on() ? &ctx : NULL;
+    unsigned char first[4];
+    ssize_t got = 0;
 
     if (stat(src, &st) != 0 || !S_ISREG(st.st_mode))
         goto cleanup;
@@ -380,32 +390,61 @@ int fs_copy_file(const char *src, const char *dst)
     dst_fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, st.st_mode | 0600);
     if (dst_fd < 0) goto cleanup;
 
+    got = pread(src_fd, first, sizeof(first), 0);
+    if (got > 0) selflist_note(dst, first, (size_t)got);
+    if (sum) sha256_init(sum);
+
     /* update UI string */
     strncpy(current_copied, src, sizeof(current_copied)-1);
     current_copied[sizeof(current_copied)-1] = '\0';
 
     if (st.st_size < 0x100000) {
-        ret = fs_ncopy(src_fd, dst_fd, st.st_size);
+        ret = fs_ncopy(src_fd, dst_fd, st.st_size, sum);
     } else {
-        ret = fs_ncopy_large(src_fd, dst_fd, st.st_size);
+        ret = fs_ncopy_large(src_fd, dst_fd, st.st_size, sum);
     }
 
 cleanup:
-    if (dst_fd >= 0) close(dst_fd);
+    if (dst_fd >= 0 && close(dst_fd) != 0) ret = -1;
     if (src_fd >= 0) close(src_fd);
+    if (sum && ret == 0) {
+        uint8_t hash[32];
+        sha256_final(sum, hash);
+        sums_add(dst, hash, first, got > 0 ? (size_t)got : 0);
+    } else if (sum) sums_fail(dst);
     return ret;
 }
+
+int copy_failed_count = 0;
 
 int copy_file_track(const char *src, const char *dst)
 {
     if (copy_start_time == 0) copy_start_time = time(NULL);
-    return fs_copy_file(src, dst);
+    size_t before = total_bytes_copied;
+    errno = 0;      /* a short read sets none, and an old one misleads */
+    int ret = fs_copy_file(src, dst);
+    if (ret != 0 && !abort_requested()) {
+        int err = errno;
+        struct stat st;
+        long long size = stat(src, &st) == 0 ? (long long)st.st_size : -1;
+        copy_failed_count++;
+        write_log(g_log_path, "Copy FAILED: %s (%lld of %lld bytes, errno %d%s)", src,
+                  (long long)(total_bytes_copied - before), size, err, err ? "" : ": short read");
+    }
+    return ret;
 }
 
 void copy_dir_recursive_tracked(const char *src, const char *dst)
 {
     DIR *d = opendir(src);
-    if (!d) return;
+    if (!d) {
+        if (errno != ENOENT) {      /* not every title has every folder */
+            copy_failed_count++;
+            write_log(g_log_path, "Copy FAILED: folder %s (errno %d)", src, errno);
+            sums_fail(dst);
+        }
+        return;
+    }
 
     mkdirs(dst);
 
@@ -427,6 +466,10 @@ void copy_dir_recursive_tracked(const char *src, const char *dst)
                 copy_dir_recursive_tracked(src_path, dst_path);
             else if (S_ISREG(st.st_mode))
                 copy_file_track(src_path, dst_path);
+        } else {
+            copy_failed_count++;
+            write_log(g_log_path, "Copy FAILED: %s (errno %d)", src_path, errno);
+            sums_fail(dst_path);
         }
     }
     closedir(d);

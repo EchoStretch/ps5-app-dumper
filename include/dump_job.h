@@ -40,6 +40,10 @@ typedef struct {
     char        dest[384];        /* folder the dump is written to     */
     char        stage[64];        /* coarse phase, e.g. "Copying"      */
     char        current_file[256];
+    int         step;             /* decrypting: progress is in files  */
+    int         step_done;
+    int         step_total;       /* 0 when it cannot be said          */
+    time_t      step_started;
     char        message[256];     /* result or error description       */
     uint64_t    total_bytes;
     uint64_t    copied_bytes;

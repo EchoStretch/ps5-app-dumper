@@ -14,6 +14,7 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#include "gpudec.h"
 #include "pfs.h"
 #include <stdio.h>
 #include <string.h>
@@ -139,7 +140,8 @@ static int decrypt_if_needed(const char *sandbox_root, const char *title_id,
                              int do_decrypt, int do_elf2fself, int do_backport,
                              const char *logpath)
 {
-    if (!do_decrypt) return 0;
+    /* with the GPU method the job does it, once everything is copied */
+    if (!do_decrypt || gpudec_available()) return 0;
     /* no point in decrypting a dump the user just gave up on */
     if (abort_requested()) return 0;
 

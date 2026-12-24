@@ -393,10 +393,10 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
         <div class="head"><h2>Transfer</h2><span class="spacer"></span><span class="num" id="jobstage">idle</span></div>
         <div class="body">
           <div id="progress-live">
-            <div class="pct"><span id="pctnum">0</span><small>%</small></div>
+            <div class="pct"><span id="pctnum">0</span><small id="pctsign">%</small></div>
             <div class="pbar"><i id="pbar"></i></div>
             <div class="stats">
-              <div class="stat"><div class="k">Copied</div><div class="v" id="s-copied">—</div></div>
+              <div class="stat"><div class="k" id="k-copied">Copied</div><div class="v" id="s-copied">—</div></div>
               <div class="stat"><div class="k">Total</div><div class="v" id="s-total">—</div></div>
               <div class="stat"><div class="k">Speed</div><div class="v" id="s-speed">—</div></div>
               <div class="stat"><div class="k">Elapsed</div><div class="v" id="s-elapsed">—</div></div>
@@ -632,7 +632,7 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
     <!-- @WHB:access@ -->
   </div>
 
-  <footer>PS5 APP DUMPER &middot; EchoStretch &middot; GPL-3.0 &middot;
+  <footer>PS5 APP DUMPER &middot; EchoStretch + zefie + Claude &middot; GPL-3.0 &middot;
     <!-- @WHB:foot@ -->
   </footer>
 </div>
@@ -1429,6 +1429,8 @@ function queuePhase(item){
   /* a stop or skip is under way - the percentage would say the opposite */
   if(item.state === "dumping" && jobStopping()) return "stopping…";
 
+  if(item.state === "dumping" && state.job && state.job.step)
+    return state.job.step.total ? "decrypting " + stepPct(state.job.step) + "%" : "decrypting";
   if(item.state === "dumping" && state.job && state.job.totalBytes)
     return label + " " + Math.min(100, Math.floor(state.job.copiedBytes / state.job.totalBytes * 100)) + "%";
   if((item.state === "launching" || item.state === "settling") && wait > 0)
@@ -1468,6 +1470,8 @@ function startQueue(){
     piece += (piece ? "," : "") + item;
   });
   if(piece) request["q" + n] = piece;
+  var count = state.queue.length;
+  var discs = state.queue.filter(function(q){ return q.media === "disc"; }).length;
   post("/api/queue/start", request).then(function(){
     state.queue = [];
     state.queueOpen = null;
@@ -1475,8 +1479,8 @@ function startQueue(){
     whb.busy = true;
     $("logbox").innerHTML = "";
     state.samples = [];
-    toast("Queue started: " + ids.length + " titles" +
-          (discs.length > 1 ? " - it waits whenever a disc has to be swapped" : ""), "ok");
+    toast("Queue started: " + count + (count === 1 ? " title" : " titles") +
+          (discs > 1 ? " - it waits whenever a disc has to be swapped" : ""), "ok");
     pollStatus();
   }).catch(function(e){
     toast(e.message, "bad");
@@ -1884,6 +1888,27 @@ function speed(job){
   return dt > 0.5 ? (b.bytes - a.bytes) / dt : 0;
 }
 
+function stepPct(st){ return Math.min(100, Math.floor(st.done / st.total * 100)); }
+
+/* After the copy the same area counts files: loading, decrypting, checking. */
+function renderStep(job){
+  var st = job.step, known = st.total > 0, now = job.now || Date.now()/1000;
+  $("k-copied").textContent = "Done";
+  $("pctnum").textContent = known ? stepPct(st) : "…";
+  $("pctsign").textContent = known ? "%" : "";
+  $("pbar").style.width = (known ? stepPct(st) : 100) + "%";
+  $("s-copied").textContent = known ? st.done.toLocaleString() + (st.done === 1 ? " file" : " files") : "—";
+  $("s-total").textContent = known ? st.total.toLocaleString() + (st.total === 1 ? " file" : " files") : "—";
+  var took = st.started ? now - st.started : 0;
+  var rate = known && took > 2 ? st.done / took : 0;
+  $("s-speed").textContent = rate >= 1 ? Math.round(rate).toLocaleString() + " files/s" : "—";
+  $("s-elapsed").textContent = clock(job.started ? now - job.started : 0);
+  /* a handful of files says nothing: the biggest one comes last */
+  $("s-eta").textContent = rate > 0 && st.total >= 500 ? clock((st.total - st.done) / rate) : "—";
+  $("s-file").textContent = "";
+  $("s-file").setAttribute("title", "");
+}
+
 function renderJob(job){
   var box = $("progress"), live = $("progress-live"), verdict = $("verdict");
   var active = job.state === "running" || job.state === "preparing";
@@ -1896,6 +1921,9 @@ function renderJob(job){
   if(active){
     live.style.display = "";
     verdict.style.display = "none";
+    if(job.step){ renderStep(job); return; }
+    $("k-copied").textContent = "Copied";
+    $("pctsign").textContent = "%";
 
     /* whole percent, rounded down - the same figure the log line carries */
     var pct = job.totalBytes ? Math.min(100, job.copiedBytes / job.totalBytes * 100) : 0;

@@ -1,0 +1,356 @@
+/* Decrypts every executable of the running PS5 or PS4 game, its update included:
+   game open    copy them all (encrypted) to /data, load every segment
+   game closed  have the GPU copy the segments out, check each file against the
+                SHA-256 in its own header, save it, read it back and check again
+   The CPU never reads a loaded segment. */
+#define GPUFILE_NO_MAIN
+#include "gpufile.c"
+#include <sys/mount.h>
+#include "sha256.h"
+#include "gpudec.h"
+
+#define ROOT  GPUDEC_WORK
+#define ENC   ROOT "/encrypted"
+#define MAX_FILES 128
+#define CHUNK 0x200000u
+#define LOCK_STEP 0x1000000ul
+
+typedef struct {
+    char rel[512];  /* below SANDBOX, the mount's name first */
+    off_t size;
+    int fd, phnum, loaded;
+    uint64_t elf_size; /* up to the last stored segment, which the digest covers */
+    uint8_t digest[32];
+    Elf64_Ehdr e;
+    Elf64_Phdr p[MAX_SEG];
+    uint8_t *seg[MAX_SEG];
+} file_t;
+
+static file_t files[MAX_FILES];
+static int count, too_many;
+static char roots[2][32]; /* the game's mounts: PPSA12345-app0, or CUSA12345-app0 and -patch0 */
+static int root_count;
+static uint8_t *big;
+
+static void find_files(const char *rel, int depth) {
+    char dir[1200];
+    struct dirent *e;
+    snprintf(dir, sizeof(dir), SANDBOX "/%s", rel);
+    DIR *d = opendir(dir);
+    if (!d) return;
+    while ((e = readdir(d))) {
+        char r[512], p[1200];
+        struct stat st;
+        uint32_t magic = 0;
+        if (e->d_name[0] == '.') continue;
+        if ((size_t)snprintf(r, sizeof(r), "%s/%s", rel, e->d_name) >= sizeof(r)) { too_many = 1; continue; }
+        snprintf(p, sizeof(p), SANDBOX "/%s", r);
+        if (stat(p, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth < 8) find_files(r, depth + 1); continue; }
+        const char *x = strrchr(e->d_name, '.');
+        if (!x || (strcmp(x, ".prx") && strcmp(x, ".sprx") && strcmp(x, ".bin") && strcmp(x, ".elf") && strcmp(x, ".self"))) continue;
+        int fd = open(p, O_RDONLY);
+        if (fd < 0) continue;
+        if (pread(fd, &magic, 4, 0) != 4) magic = 0;
+        close(fd);
+        if (magic != SELF_PROSPERO_MAGIC && magic != SELF_ORBIS_MAGIC) continue;
+        if (count == MAX_FILES) { too_many = 1; continue; }
+        snprintf(files[count].rel, sizeof(files[0].rel), "%s", r);
+        files[count].fd = -1;
+        files[count++].size = st.st_size;
+    }
+    closedir(d);
+}
+
+static int by_size(const void *a, const void *b) {
+    off_t x = ((const file_t *)a)->size, y = ((const file_t *)b)->size;
+    return x < y ? -1 : x > y;
+}
+
+static void make_dirs(char *path) {
+    for (char *s = path + 1; (s = strchr(s, '/')); s++) { *s = 0; mkdir(path, 0755); *s = '/'; }
+}
+
+static int copy_in(file_t *f) {
+    static uint8_t b[0x40000];
+    char from[1200], to[1200];
+    snprintf(from, sizeof(from), SANDBOX "/%s", f->rel);
+    snprintf(to, sizeof(to), ENC "/%s", f->rel);
+    make_dirs(to);
+    int in = open(from, O_RDONLY), out = open(to, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    ssize_t n = -1;
+    off_t done = 0;
+    if (in >= 0 && out >= 0)
+        while ((n = read(in, b, sizeof(b))) > 0 && write(out, b, n) == n) done += n;
+    int ok = n == 0 && done == f->size && !fsync(out);
+    if (in >= 0) close(in);
+    if (out >= 0) close(out);
+    if (ok) ok = (f->fd = open(to, O_RDONLY)) >= 0;
+    return ok ? 0 : -1;
+}
+
+static int read_headers(file_t *f) {
+    struct sce_self_header h;
+    uint8_t info[0x40];
+    if (pread(f->fd, &h, sizeof(h), 0) != sizeof(h) ||
+        (h.magic != SELF_PROSPERO_MAGIC && h.magic != SELF_ORBIS_MAGIC)) return -1;
+    off_t at = sizeof(h) + h.segment_count * sizeof(struct sce_self_segment_header);
+    if (pread(f->fd, &f->e, sizeof(f->e), at) != sizeof(f->e) || memcmp(f->e.e_ident, ELFMAG, 4) ||
+        f->e.e_phnum > MAX_SEG || f->e.e_phoff != sizeof(f->e)) return -1;
+    at += sizeof(f->e);
+    f->phnum = f->e.e_phnum;
+    ssize_t n = f->phnum * sizeof(f->p[0]);
+    if (pread(f->fd, f->p, n, at) != n) return -1;
+    at = (at + n + 15) & ~15l;
+    if (pread(f->fd, info, sizeof(info), at) != sizeof(info)) return -1;
+    memcpy(f->digest, info + 0x20, 32);
+    for (int i = 0; i < f->phnum; i++) {
+        const Elf64_Phdr *p = &f->p[i];
+        if (!wanted(p) && p->p_type != PT_SCE_VERSION) continue;
+        if (p->p_offset > 0x40000000 || p->p_filesz > 0x40000000) return -1;
+        if (p->p_offset + p->p_filesz > f->elf_size) f->elf_size = p->p_offset + p->p_filesz;
+    }
+    return f->elf_size >= sizeof(f->e) + n ? 0 : -1;
+}
+
+static void drop(file_t *f) {
+    for (int i = 0; i < f->phnum; i++)
+        if (f->seg[i]) { munmap(f->seg[i], f->p[i].p_filesz); f->seg[i] = NULL; }
+    f->loaded = 0;
+}
+
+static int load(file_t *f) {
+    for (int x = 0; x < 2; x++) /* data first, code last */
+        for (int i = 0; i < f->phnum; i++) {
+            const uint64_t len = f->p[i].p_filesz;
+            if (!wanted(&f->p[i]) || !!(f->p[i].p_flags & PF_X) != x) continue;
+            uint8_t *m = map_self_segment(f->fd, &f->p[i], i);
+            if (m == MAP_FAILED) { SAY("%s: segment %d map refused, errno %d", f->rel, i, errno); drop(f); return -1; }
+            f->seg[i] = m;
+            for (uint64_t o = 0; o < len; o += LOCK_STEP) {
+                uint64_t n = len - o < LOCK_STEP ? len - o : LOCK_STEP;
+                if (len > LOCK_STEP) SAY("  segment %d: %lu of %lu MB", i, (unsigned long)(o >> 20), (unsigned long)(len >> 20));
+                if (mlock(m + o, n)) {
+                    SAY("%s: segment %d page in refused at %lx, errno %d", f->rel, i, (unsigned long)o, errno);
+                    drop(f);
+                    return -1;
+                }
+            }
+        }
+    f->loaded = 1;
+    return 0;
+}
+
+static int64_t big_phys = -1;
+
+int sceKernelReleaseDirectMemory(int64_t, size_t);
+
+/* Only after every job has finished: the GPU must not hold on to any of it. */
+static void gpu_release(void) {
+    int a = munmap(big, CHUNK), b = sceKernelReleaseDirectMemory(big_phys, CHUNK);
+    int c = munmap(gpu_mem, GPU_BYTES), d = sceKernelReleaseDirectMemory(gpu_phys, GPU_BYTES);
+    munmap(plain, COPY_LEN);
+    big = gpu_mem = plain = NULL;
+    SAY("GPU memory released: %x %x %x %x", a, b, c, d);
+}
+
+static int big_start(void) {
+    void *map = NULL;
+    if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), CHUNK, 0x200000, 12, &big_phys) ||
+        sceKernelMapDirectMemory(&map, CHUNK, 0x33, 0, big_phys, 0x200000)) return -1;
+    big = map;
+    memset(big, FILL, CHUNK);
+    flush(big, CHUNK);
+    return gpu_sees("large buffer", big, CHUNK) ? 0 : -1;
+}
+
+static int gpu_chunk(const uint8_t *src, uint8_t *dst, uint32_t n) {
+    uint8_t *m = gpu_mem;
+    size_t words = layout_big(m, (uint64_t)m, (uint64_t)plain, (uint64_t)src, (uint64_t)big, (n + 3) & ~3u);
+    flush(m, GPU_BYTES);
+    submission_t s = {m + OFF_CMD, (uint32_t)words, 0, {0}};
+    deadline(10);
+    int rc = agc_submit(&s), rs = rc ? 0 : agc_suspend();
+    deadline(0);
+    int ta = rc ? -1 : wait_mark(m, OFF_MARK_A, MARK_A, 3000), tb = rc ? -1 : wait_mark(m, OFF_MARK_B, MARK_B, 3000);
+    if (rc || ta < 0 || tb < 0) { SAY("job failed: submit %08x suspend %08x, copies %d %d", rc, rs, ta, tb); return -1; }
+    flush(m, GPU_BYTES);
+    flush(big, CHUNK);
+    if (layout_bad(m, OFF_DST_A)) { SAY("the control copy is wrong"); return -1; }
+    memcpy(dst, big, n);
+    return 0;
+}
+
+/* sce_sys/about/right.sprx, which Sony puts into every PS5 game, never has the
+   SHA-256 its header names: that seems to cover the section table too, which
+   the SELF leaves out. This is what the one with that header decrypts to, as
+   found in a dump that runs, so the same result is as good as a match. */
+static int known_good(const file_t *f, const uint8_t *got) {
+    static const uint8_t header[32] = {
+        0xc6, 0x84, 0x7f, 0xce, 0x74, 0x14, 0x66, 0x08, 0x0a, 0xd5, 0x8a, 0xe8, 0x84, 0x2a, 0xf8, 0x85,
+        0xe4, 0x5b, 0xc1, 0x33, 0xfd, 0x91, 0xd3, 0xa8, 0x47, 0x15, 0x02, 0x3a, 0x8b, 0x99, 0xeb, 0x81};
+    static const uint8_t elf[32] = {
+        0xdc, 0xc9, 0x69, 0x9c, 0xdb, 0x03, 0x68, 0xff, 0xc9, 0x26, 0x23, 0xc1, 0xcc, 0xb8, 0xba, 0x23,
+        0x27, 0xe7, 0x5d, 0x9b, 0xd6, 0x76, 0xd1, 0x76, 0xc7, 0x47, 0x0e, 0x94, 0xaa, 0x17, 0x26, 0x1a};
+    return !memcmp(f->digest, header, 32) && !memcmp(got, elf, 32);
+}
+
+/* 1 good, 0 bad, -1 the GPU cannot be used any more */
+static int finish(file_t *f) {
+    static uint8_t again[0x100000];
+    uint8_t got[32];
+    char path[1300];
+    int good = 0;
+    uint8_t *elf = mmap(NULL, f->elf_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (elf == MAP_FAILED) { SAY("%s: no memory", f->rel); return 0; }
+    for (int i = 0; i < f->phnum; i++) {
+        const Elf64_Phdr *p = &f->p[i];
+        if (p->p_type == PT_SCE_VERSION && p->p_filesz &&
+            pread(f->fd, elf + p->p_offset, p->p_filesz, f->size - p->p_filesz) != (ssize_t)p->p_filesz) goto out;
+        if (!f->seg[i]) continue;
+        if (!gpu_admit(f->rel, f->seg[i], p->p_filesz)) goto out;
+        for (uint64_t o = 0; o < p->p_filesz; o += CHUNK)
+            if (gpu_chunk(f->seg[i] + o, elf + p->p_offset + o, p->p_filesz - o < CHUNK ? p->p_filesz - o : CHUNK)) {
+                good = -1;
+                goto out;
+            }
+    }
+    memcpy(elf, &f->e, sizeof(f->e));
+    memcpy(elf + sizeof(f->e), f->p, f->phnum * sizeof(f->p[0]));
+    drop(f);
+    sha256(elf, f->elf_size, got);
+    good = !memcmp(got, f->digest, 32) || known_good(f, got);
+    snprintf(path, sizeof(path), ROOT "/%s%s", f->rel, good ? "" : ".unverified");
+    make_dirs(path);
+    int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644), saved = fd >= 0;
+    for (uint64_t o = 0; saved && o < f->elf_size; ) {
+        ssize_t n = write(fd, elf + o, f->elf_size - o < 0x100000 ? f->elf_size - o : 0x100000);
+        if (n <= 0) saved = 0; else o += n;
+    }
+    if (saved) saved = !fsync(fd) && !lseek(fd, 0, SEEK_SET);
+    for (uint64_t o = 0; saved && o < f->elf_size; ) {
+        ssize_t n = read(fd, again, f->elf_size - o < sizeof(again) ? f->elf_size - o : sizeof(again));
+        if (n <= 0 || memcmp(again, elf + o, n)) saved = 0; else o += n;
+    }
+    if (fd >= 0) close(fd);
+    SAY("%s %s, %lu bytes, %s", good ? "GOOD" : "BAD ", f->rel, (unsigned long)f->elf_size, saved ? "saved" : "NOT SAVED");
+    if (!saved) good = 0;
+out:
+    munmap(elf, f->elf_size);
+    return good;
+}
+
+static void forget_copies(void) {
+    char p[1200];
+    for (int i = 0; i < count; i++) {
+        if (files[i].fd >= 0) close(files[i].fd);
+        files[i].fd = -1;
+        snprintf(p, sizeof(p), ENC "/%s", files[i].rel);
+        unlink(p);
+    }
+}
+
+static int find_roots(void) {
+    static const char *const ids[] = {"PPSA", "CUSA"};
+    struct dirent *e;
+    for (int k = 0; k < 2 && !root_count; k++) {
+        DIR *d = opendir(SANDBOX);
+        if (!d) return -1;
+        while (!root_count && (e = readdir(d)))
+            if (!strncmp(e->d_name, ids[k], 4) && strlen(e->d_name) == 14 && !strcmp(e->d_name + 9, "-app0"))
+                snprintf(roots[root_count++], sizeof(roots[0]), "%s", e->d_name);
+        closedir(d);
+    }
+    if (!root_count) return -1;
+    if (roots[0][0] == 'C') {
+        char p[128];
+        struct stat st;
+        snprintf(roots[1], sizeof(roots[1]), "%.9s-patch0", roots[0]);
+        snprintf(p, sizeof(p), SANDBOX "/%s", roots[1]);
+        if (!stat(p, &st) && S_ISDIR(st.st_mode)) root_count = 2;
+    }
+    return 0;
+}
+
+static int still_mounted(void) {
+    int n = 0;
+    for (int i = 0; i < root_count; i++) {
+        char p[128];
+        struct stat st;
+        snprintf(p, sizeof(p), SANDBOX "/%s", roots[i]);
+        if (!stat(p, &st) || errno != ENOENT) n++;
+    }
+    return n;
+}
+
+static int wait_gone(void) {
+    SAY("STEP B >>> CLOSE THE GAME NOW: PS button, Options on the game, Close Game <<<");
+    int left = 300, gone = 0;
+    while (left-- > 0 && gone < 3) { sleep(1); gone = game_process() == 0 ? gone + 1 : 0; }
+    if (gone < 3) { SAY("STOP the game was not closed in 5 minutes"); return -1; }
+    SAY("game closed, wait 20 seconds for the GPU to be free");
+    sleep(20);
+    if (game_process() != 0) { SAY("STOP a game is running again"); return -1; }
+    if (still_mounted()) { SAY("STOP the game's files are still mounted"); return -1; }
+    SAY("the game's files are unmounted");
+    return 0;
+}
+
+int main(void) {
+    struct statfs fs;
+    uint64_t total = 0, held = 0, need = 0;
+    int good = 0, loaded = 0, refused = 0;
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGALRM, stalled);
+    SAY("START GPU ALL fw %08x", kernel_get_fw_version());
+    if ((kernel_get_fw_version() >> 16) != 0x1410) { SAY("STOP only checked on 14.10"); return 1; }
+    if (find_roots() || game_process() != 1) { SAY("STOP no game is running"); return 1; }
+
+    SAY("STEP A game open: find and copy the executables of %s", roots[0]);
+    for (int i = 0; i < root_count; i++) find_files(roots[i], 0);
+    qsort(files, count, sizeof(files[0]), by_size);
+    for (int i = 0; i < count; i++) total += files[i].size;
+    SAY("%d files, %lu MB", count, (unsigned long)(total >> 20));
+    if (!count || too_many) { SAY("STOP file list"); return 1; }
+    mkdir(ROOT, 0755);
+    need = total * 3 + (256ul << 20); /* copies, results, room to spare */
+    if (statfs(ROOT, &fs)) { SAY("STOP free space unknown, errno %d", errno); return 1; }
+    uint64_t space = (uint64_t)fs.f_bavail * fs.f_bsize;
+    SAY("free space %lu MB, wanted %lu MB", (unsigned long)(space >> 20), (unsigned long)(need >> 20));
+    if (space < need) { SAY("STOP not enough space"); return 1; }
+    for (int i = 0; i < count; i++)
+        if (copy_in(&files[i])) { SAY("STOP copying %s, errno %d", files[i].rel, errno); forget_copies(); return 1; }
+        else if (read_headers(&files[i])) { SAY("STOP headers of %s", files[i].rel); forget_copies(); return 1; }
+    SAY("all copied");
+
+    SAY("STEP B game open: load, smallest first. This is the risky part");
+    if (init() || !in_data(vnodepagerops_addr) || !in_data(selfpagerops_addr)) { SAY("STOP pager table"); forget_copies(); return 1; }
+    uint64_t authid = kernel_get_ucred_authid(-1);
+    if (!authid || kernel_set_ucred_authid(-1, SHELLCORE_AUTHID)) { SAY("STOP authid"); forget_copies(); return 1; }
+    for (int i = 0; i < count && refused < 3; i++) {
+        SAY("load %d of %d: %s, %lu KB", i + 1, count, files[i].rel, (unsigned long)(files[i].size >> 10));
+        if (load(&files[i])) refused++;
+        else { loaded++; held += files[i].elf_size; }
+    }
+    int back = kernel_set_ucred_authid(-1, authid);
+    SAY("%d of %d loaded, %lu MB held", loaded, count, (unsigned long)(held >> 20));
+    if (!loaded || back) { SAY("STOP nothing to do (%d)", back); forget_copies(); return 1; }
+
+    if (wait_gone()) { for (int i = 0; i < count; i++) drop(&files[i]); forget_copies(); return 1; }
+    if (gpu_start()) return 1;
+    if (big_start()) { SAY("STOP large buffer"); return 1; }
+    /* the same in every run of one boot, unless a run left memory behind */
+    SAY("GPU memory at %lx and %lx", (unsigned long)gpu_phys, (unsigned long)big_phys);
+    quiet = 1;
+    SAY("STEP C no game open: copy out, check, save to %s", ROOT);
+    for (int i = 0; i < count; i++) {
+        if (!files[i].loaded) continue;
+        int rc = finish(&files[i]);
+        if (rc < 0) { SAY("STOP the GPU stopped answering, %d good files saved. Restart the PS5.", good); return 3; }
+        good += rc;
+    }
+    gpu_release();
+    forget_copies();
+    SAY("END %d of %d files GOOD, in %s", good, count, ROOT);
+    return 0;
+}

@@ -23,6 +23,9 @@ along with this program; see the file COPYING. If not, see
 
 #include "pfs.h"
 #include "utils.h"
+#include "selflist.h"
+#include "sha256.h"
+#include "sums.h"
 
 #define BUFFER_SIZE   0x100000   /* 1 MB */
 
@@ -57,6 +60,9 @@ static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
     if (!buf) { close(out_fd); return -1; }
 
     uint64_t copied = 0;
+    SHA256_CTX sum;
+    unsigned char first[4] = {0};
+    sha256_init(&sum);
     while (size) {
         /* a single file can run to tens of gigabytes; a stop has to reach
            it here, not after the last block */
@@ -65,7 +71,12 @@ static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
         size_t chunk = (size > BUFFER_SIZE) ? BUFFER_SIZE : (size_t)size;
         if (lseek(pfs_fd, src_off + copied, SEEK_SET) < 0) break;
         if (read(pfs_fd, buf, chunk) != (ssize_t)chunk) break;
+        if (!copied) {
+            selflist_note(dst_path, buf, chunk);
+            if (chunk >= sizeof(first)) memcpy(first, buf, sizeof(first));
+        }
         if (write(out_fd, buf, chunk) != (ssize_t)chunk) break;
+        if (sums_on()) sha256_update(&sum, (uint8_t *)buf, chunk);
 
         copied += chunk;
         size   -= chunk;
@@ -80,7 +91,13 @@ static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
     }
 
     free(buf);
-    close(out_fd);
+    if (close(out_fd) != 0 && !size) size = 1;
+    if (size) sums_fail(dst_path);
+    else if (sums_on()) {
+        uint8_t hash[32];
+        sha256_final(&sum, hash);
+        sums_add(dst_path, hash, first, sizeof(first));
+    }
     return (size == 0) ? 0 : -1;
 }
 

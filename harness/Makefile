@@ -16,7 +16,7 @@ CC   ?= cc
 REAL := $(filter-out %/tile.c %/instance.c %/drives.c %/start.c,$(shell ls $(WEBHB)/webhb/*.c)) \
         $(ROOT)/source/routes_dumper.c $(ROOT)/source/dumper_app.c $(ROOT)/source/dumper_config.c \
         $(ROOT)/source/dump_job.c $(ROOT)/source/dump_queue.c $(ROOT)/source/dump_store.c $(ROOT)/source/dump_library.c \
-        $(ROOT)/source/utils.c $(ROOT)/source/elf2fself.c $(ROOT)/source/sha256.c
+        $(ROOT)/source/utils.c $(ROOT)/source/elf2fself.c $(ROOT)/source/sha256.c $(ROOT)/source/selflist.c $(ROOT)/source/sums.c
 
 GEN  := $(OUT)/web_assets.c $(OUT)/icon_assets.c
 

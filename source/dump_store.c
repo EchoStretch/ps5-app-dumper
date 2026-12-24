@@ -327,6 +327,8 @@ static int remove_folder(const char *dest, const char *folder)
 
     int rc = dir_exists(dir) ? remove_tree(dir) : 0;
     unlink(info);
+    snprintf(info, sizeof(info), "%s" DUMP_SUMS_SUFFIX, dir);
+    unlink(info);
     return rc;
 }
 

@@ -26,6 +26,8 @@ along with this program; see the file COPYING. If not, see
 #include "ps5_pkg.h"
 #include "utils.h"
 
+#include "gpudec.h"
+
 extern int decrypt_all(const char *src_game, const char *dst_game,
                        int do_elf2fself, int do_backport, int is_ps4);
 /* ps4_pkg.h shares its include guard and struct names with ps5_pkg.h */
@@ -207,7 +209,8 @@ int dump_ps5_ppsa_app(
     }
 
     /* ------------------- 10. OPTIONAL DECRYPTION ------------------- */
-    if (do_decrypt) {
+    /* with the GPU method the job does it, after the DLC: the game has to be closed for it */
+    if (do_decrypt && !gpudec_available()) {
         write_log(logpath, "Starting decryption (elf2fself=%d, backport=%d)...", do_elf2fself, do_backport);
         printf_notification("Decrypting...");
         int dec_err = decrypt_all(src_game, dst_game, do_elf2fself, do_backport, 0);

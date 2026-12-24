@@ -34,6 +34,7 @@ void *progress_status_func(void *arg);
 
 extern size_t folder_size_current;
 extern size_t total_bytes_copied;
+extern int    copy_failed_count;    /* files the running dump could not copy whole */
 extern char current_copied[256];
 extern int progress_thread_run;
 extern time_t copy_start_time;

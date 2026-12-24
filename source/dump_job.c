@@ -28,8 +28,11 @@ along with this program; see the file COPYING. If not, see
 #include "dump_library.h"
 #include "app_scan.h"
 #include "dump_store.h"
+#include "gpudec.h"
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
+#include "selflist.h"
+#include "sums.h"
 #include "utils.h"
 
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
@@ -71,6 +74,19 @@ static void set_stage(const char *stage)
     pthread_mutex_lock(&g_mtx);
     strncpy(g_status.stage, stage, sizeof(g_status.stage) - 1);
     g_status.stage[sizeof(g_status.stage) - 1] = '\0';
+    pthread_mutex_unlock(&g_mtx);
+}
+
+/* The part after the copy, which counts files instead of bytes. */
+static void set_step(const char *what, int done, int total)
+{
+    pthread_mutex_lock(&g_mtx);
+    if (!g_status.step || strncmp(g_status.stage, what, sizeof(g_status.stage) - 1))
+        g_status.step_started = time(NULL);
+    snprintf(g_status.stage, sizeof(g_status.stage), "%s", what);
+    g_status.step = 1;
+    g_status.step_done = done;
+    g_status.step_total = total;
     pthread_mutex_unlock(&g_mtx);
 }
 
@@ -216,6 +232,14 @@ static void *worker(void *arg)
         .started  = req->started,
     };
 
+    int gpudec = req->cfg.enable_decrypter && gpudec_available();
+    if (gpudec && gpudec_used()) {
+        finish(JOB_FAILED, "Restart the PS5 first: no more games can be decrypted until then");
+        log_use_general();
+        free(req);
+        return NULL;
+    }
+
     if (req->remove_first) {
         set_stage("Removing old dump");
         write_log(g_log_path, "Removing the existing dump of %s in %s", req->app.title_id, req->dest);
@@ -299,6 +323,42 @@ static void *worker(void *arg)
         rc = dump_dlc_folder(SANDBOX_PATH, req->app.dlc[i], req->app.title_id, req->dest);
     }
 
+    /* Last of all, as the game gets closed for it. */
+    char note[160] = "";
+    if (gpudec && rc == 0 && !abort_requested()) {
+        gpudec_result_t dec;
+        char why[96], dump[1024], patch[1024] = "";
+        const int split = req->cfg.split;
+        if (!req->app.is_ps4)
+            snprintf(dump, sizeof(dump), "%s/%s%s", req->dest, req->app.dir, g_folder_suffix);
+        else {      /* the folders ps4_dumper.c makes */
+            dump[0] = '\0';
+            if (!split || (split & 1))
+                snprintf(dump, sizeof(dump), "%s/%s%s%s", req->dest, req->app.title_id, split ? "-app0" : "", g_folder_suffix);
+            if (req->app.patch_dir[0] && (!split || (split & 2)))
+                snprintf(patch, sizeof(patch), "%s/%s%s%s", req->dest, req->app.title_id, split ? "-patch0" : "", g_folder_suffix);
+        }
+        if (req->cfg.enable_backport)
+            write_log(g_log_path, "Backport is not done with this decryption method");
+        int bad = gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, req->cfg.enable_elf2fself, set_step, &dec, why, sizeof(why));
+        snprintf(note, sizeof(note), " - %d of %d executables decrypted%s%s%s%s",
+                 dec.good + dec.unverified, dec.files, bad ? " (" : "", bad ? why : "", bad ? ")" : "",
+                 gpudec_used() ? ". Restart the PS5" : "");
+        write_log(g_log_path, "GPU decrypt: %d of %d good, %d not verified, %d encrypted files left in the dump%s%s",
+                  dec.good, dec.files, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
+        if (dec.misplaced)
+            write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
+        if (dec.encrypted && !req->cfg.enable_elf2fself)
+            write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
+        printf_notification("Dump finished, %d of %d executables decrypted.%s",
+                            dec.good + dec.unverified, dec.files, gpudec_used() ? "\nRestart the PS5 now." : "");
+    }
+
+    /* after everything that still changes a file */
+    if (rc == 0 && !abort_requested() && sums_write(req->dest, set_step) < 0 && !abort_requested())
+        write_log(g_log_path, "Checksums: no complete list for this dump");
+    sums_reset(0);
+
     if (abort_requested()) {
         info.state = "aborted";
         finish(JOB_ABORTED, "Dump stopped, %s is incomplete", req->dest);
@@ -308,7 +368,12 @@ static void *worker(void *arg)
         finish(JOB_FAILED, "Dump failed with code %d", rc);
     } else {
         info.state = "done";
-        finish(JOB_DONE, "Dump complete: %s", req->dest);
+        if (copy_failed_count) {
+            write_log(g_log_path, "INCOMPLETE: %d files could not be copied, see \"Copy FAILED\" above", copy_failed_count);
+            printf_notification("Dump INCOMPLETE:\n%d files could not be copied, see the log.", copy_failed_count);
+            finish(JOB_DONE, "INCOMPLETE, %d files could not be copied: %s%s", copy_failed_count, req->dest, note);
+        } else
+            finish(JOB_DONE, "Dump complete: %s%s", req->dest, note);
     }
 
     info.finished = time(NULL);
@@ -439,6 +504,9 @@ static int job_start_ex(const char *app_dir, const char *mount,
     /* the copy routines report progress through these globals */
     folder_size_current = 0;
     total_bytes_copied  = 0;
+    copy_failed_count   = 0;
+    selflist_reset();
+    sums_reset(1);
     copy_start_time     = 0;
     current_copied[0]   = '\0';
 
@@ -508,5 +576,6 @@ void job_get_status(job_status_t *out)
 
         strncpy(out->current_file, current_copied, sizeof(out->current_file) - 1);
         out->current_file[sizeof(out->current_file) - 1] = '\0';
+        if (out->step) out->current_file[0] = '\0';   /* the last one copied, long done */
     }
 }

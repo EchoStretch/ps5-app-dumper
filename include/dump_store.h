@@ -34,6 +34,7 @@ along with this program; see the file COPYING. If not, see
    payload to delete a folder. */
 
 #define DUMP_INFO_SUFFIX  ".dump-info.json"
+#define DUMP_SUMS_SUFFIX  ".sha256"      /* its checksum list, see sums.h */
 #define DUMP_FOLDERS_MAX  2
 #define DUMP_LIST_MAX     32
 

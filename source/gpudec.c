@@ -1,0 +1,384 @@
+/* Copyright (C) 2025 EchoStretch
+
+This program is free software; you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation; either version 3, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program; see the file COPYING. If not, see
+<http://www.gnu.org/licenses/>.  */
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+
+#include "app_launch.h"
+#include "dump_store.h"
+#include "elf2fself.h"
+#include "gpudec.h"
+#include "selflist.h"
+#include "utils.h"
+
+#ifndef GPUDEC_TEST
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#include <ps5/kernel.h>
+#define ELFLDR_PORT 9021
+#define QUIET_MAX   400     /* seconds without a word; it waits 300 for the game */
+
+static int firmware(void) { return kernel_get_fw_version() >> 16; }
+
+static long boot_time(void)
+{
+    struct timeval tv = {0};
+    size_t n = sizeof(tv);
+    return sysctlbyname("kern.boottime", &tv, &n, NULL, 0) ? 0 : (long)tv.tv_sec;
+}
+#endif
+
+#define USED_FILE GPUDEC_WORK "/last-boot"
+
+/* Starting the GPU libraries over and over broke the graphics of a 13.60
+   console, which only a restart cured. How often 14.10 takes it is being
+   tried; a run that did not end cleanly is the last one either way. */
+#ifndef GPUDEC_RUNS_PER_BOOT
+#define GPUDEC_RUNS_PER_BOOT 5
+#endif
+
+extern const unsigned char gpudec_elf[];
+extern const size_t gpudec_elf_len;
+
+static int g_runs, g_failed;
+
+int gpudec_available(void) { return firmware() == 0x1410; }
+
+int gpudec_used(void)
+{
+    long then = 0, now = boot_time();
+    int runs = 0, failed = 1;
+    FILE *f;
+    if ((f = fopen(USED_FILE, "r"))) {
+        int n = fscanf(f, "%ld %d %d", &then, &runs, &failed);
+        fclose(f);
+        if (n < 3) { runs = 1; failed = 1; }
+        /* setting the clock moves the boot time a little */
+        if (n >= 1 && now && labs(now - then) < 60) {
+            if (runs > g_runs) g_runs = runs;
+            g_failed |= failed;
+        }
+    }
+    return g_failed || g_runs >= GPUDEC_RUNS_PER_BOOT;
+}
+
+/* Written as failed before a run and as clean after it, so that one which
+   takes the dumper along counts as failed. */
+static void mark(int failed)
+{
+    FILE *f;
+    g_failed = failed;
+    mkdirs(GPUDEC_WORK);
+    if ((f = fopen(USED_FILE, "w"))) { fprintf(f, "%ld %d %d\n", boot_time(), g_runs, failed); fclose(f); }
+}
+
+/* Any name and any place counts, DLC included: tools that decrypt on access go
+   by the content. Only what was encrypted when written is opened again. */
+static int count_selfs(int expected, gpudec_step_t step)
+{
+    int n = 0;
+    if (!selflist_count()) {        /* every game has at least one */
+        write_log(g_log_path, "Could not check the dump: no encrypted file was noted while copying");
+        return expected > 0 ? expected : 1;
+    }
+    for (int i = 0; i < selflist_count(); i++) {
+        const char *p = selflist_at(i);
+        step("Checking the dump", i, selflist_count());
+        unsigned char m[4] = {0};
+        int f = open(p, O_RDONLY);
+        ssize_t got = f < 0 ? -1 : read(f, m, sizeof(m));
+        int err = errno;
+        if (f >= 0) close(f);
+        if (got != (ssize_t)sizeof(m)) write_log(g_log_path, "Could not check %s, errno %d", p, got < 0 ? err : 0);
+        /* one that cannot be read back is not known to be decrypted */
+        if (got == (ssize_t)sizeof(m) && !is_self_magic(m, sizeof(m))) continue;
+        n++;
+        write_log(g_log_path, "Still encrypted: %s", p);
+    }
+    if (selflist_lost()) write_log(g_log_path, "INCOMPLETE check: %d encrypted files were not noted", selflist_lost());
+    return n + selflist_lost();
+}
+
+/* Written next to the target and renamed over it: a failure leaves the
+   encrypted file as it was. */
+static int place(const char *from, const char *to, unsigned long want)
+{
+    static char buf[0x40000];
+    char tmp[PATH_MAX], magic[4] = {0};
+    unsigned long done = 0;
+    ssize_t n = -1;
+    snprintf(tmp, sizeof(tmp), "%s.gpudec", to);
+    int in = open(from, O_RDONLY), out = in < 0 ? -1 : open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out >= 0)
+        while ((n = read(in, buf, sizeof(buf))) > 0) {
+            if (!done) memcpy(magic, buf, 4);
+            if (write(out, buf, n) != n) { n = -1; break; }
+            done += n;
+        }
+    int ok = n == 0 && done == want && !memcmp(magic, "\x7f" "ELF", 4) && !fsync(out);
+    if (in >= 0) close(in);
+    if (out >= 0 && close(out)) ok = 0;
+    if (ok && !rename(tmp, to)) return 0;
+    unlink(tmp);
+    return -1;
+}
+
+/* The working copy only goes when the dump really holds the same. */
+static int same(const char *a, const char *b)
+{
+    static char x[0x40000], y[0x40000];
+    int fa = open(a, O_RDONLY), fb = open(b, O_RDONLY), ok = fa >= 0 && fb >= 0;
+    while (ok) {
+        ssize_t n = read(fa, x, sizeof(x)), m = 0, k;
+        if (n < 0) ok = 0;
+        while (ok && m < n) {
+            if ((k = read(fb, y + m, n - m)) <= 0) ok = 0;
+            else m += k;
+        }
+        if (ok && n == 0) { ok = read(fb, y, 1) == 0; break; }
+        if (ok && memcmp(x, y, n)) ok = 0;
+    }
+    if (fa >= 0) close(fa);
+    if (fb >= 0) close(fb);
+    return ok;
+}
+
+/* Removes empty folders only: rmdir() leaves alone whatever holds a file. */
+static void prune(const char *dir)
+{
+    struct dirent *e;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    while ((e = readdir(d))) {
+        char p[PATH_MAX];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+        if (!lstat(p, &st) && S_ISDIR(st.st_mode)) prune(p);
+    }
+    closedir(d);
+    rmdir(dir);
+}
+
+/* The encrypted copies of a run that never got to delete them itself. */
+static void drop_stale_copies(void)
+{
+    struct dirent *e;
+    DIR *d = opendir(GPUDEC_WORK "/encrypted");
+    if (!d) return;
+    while ((e = readdir(d))) {
+        char p[PATH_MAX];
+        if (e->d_name[0] == '.') continue;
+        snprintf(p, sizeof(p), GPUDEC_WORK "/encrypted/%s", e->d_name);
+        dump_remove_tree(p);    /* takes nothing but folders named like a game's */
+    }
+    closedir(d);
+}
+
+static int start_helper(char *err, size_t err_size)
+{
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(ELFLDR_PORT) };
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0 || connect(s, (struct sockaddr *)&a, sizeof(a))) {
+        snprintf(err, err_size, "elfldr does not answer on port %d", ELFLDR_PORT);
+        if (s >= 0) close(s);
+        return -1;
+    }
+    for (size_t o = 0; o < gpudec_elf_len; ) {
+        ssize_t n = send(s, gpudec_elf + o, gpudec_elf_len - o, MSG_NOSIGNAL);
+        if (n <= 0) {
+            snprintf(err, err_size, "sending the helper to elfldr failed");
+            close(s);
+            return -1;
+        }
+        o += n;
+    }
+    shutdown(s, SHUT_WR);
+    return s;
+}
+
+typedef struct {
+    const char *app_dir;
+    struct { const char *mount, *dump; } half[2];   /* game, update */
+    int fself, right_game, ended;
+    gpudec_step_t step;
+    gpudec_result_t *res;
+    char *err;
+    size_t err_size;
+    char *done[128];    /* the lines of finished files, for on_file */
+    int done_count;
+} run_t;
+
+/* "GOOD prx/a.prx, 1234 bytes, saved" or "BAD  ..." */
+static void on_file(run_t *r, char *l, int half)
+{
+    const char *mount = r->half[half].mount, *dump = r->half[half].dump;
+    size_t len = strlen(mount);
+    int good = l[0] == 'G';
+    char *rel = l + 5, *saved = strrchr(rel, ','), *bytes;
+    if (!len || strncmp(rel, mount, len) || rel[len] != '/') return;
+    rel += len + 1;
+    if (!saved || strcmp(saved, ", saved")) return;
+    *saved = '\0';
+    if (!(bytes = strrchr(rel, ','))) return;
+    *bytes = '\0';
+    unsigned long size = strtoul(bytes + 1, NULL, 10);
+    if (!r->right_game || rel[0] == '/' || strstr(rel, "..")) return;
+
+    char from[PATH_MAX], to[PATH_MAX], tmp[PATH_MAX + 8];
+    snprintf(from, sizeof(from), GPUDEC_WORK "/%s/%s%s", mount, rel, good ? "" : ".unverified");
+    if (!dump[0]) { unlink(from); return; }     /* this half is not dumped */
+    snprintf(to, sizeof(to), "%s/%s", dump, rel);
+    if (place(from, to, size)) {
+        write_log(g_log_path, "GPU decrypt: could not put %s into the dump, errno %d; it is still in %s", rel, errno, from);
+        return;
+    }
+    if (same(from, to)) unlink(from);
+    else {
+        write_log(g_log_path, "GPU decrypt: %s reads back wrong from the dump, a good copy is in %s", rel, from);
+        r->res->misplaced++;
+        return;
+    }
+    if (good) r->res->good++;
+    else {
+        r->res->unverified++;
+        write_log(g_log_path, "GPU decrypt: placed %s without a matching SHA-256", rel);
+    }
+    if (r->fself) {
+        snprintf(tmp, sizeof(tmp), "%s.tmp", to);
+        if (!rename(to, tmp)) {
+            if (elf2fself(tmp, to) == 0) unlink(tmp);
+            else { rename(tmp, to); write_log(g_log_path, "GPU decrypt: fself of %s failed", rel); }
+        }
+    }
+}
+
+static void on_line(run_t *r, char *l)
+{
+    int a, b;
+    char *p;
+    if (strncmp(l, "PROBE ", 6)) return;
+    l += 6;
+    if (!strncmp(l, "BAD  ", 5)) write_log(g_log_path, "GPU decrypt: decrypted, not verified: %s", l + 5);
+    else write_log(g_log_path, "GPU decrypt: %s", l);
+    if ((p = strstr(l, "executables of ")) && !strncmp(l, "STEP A", 6)) {
+        r->right_game = !strcmp(p + 15, r->app_dir);
+    } else if (sscanf(l, "%d files, %d MB", &a, &b) == 2) {
+        r->res->files = a;
+    } else if (sscanf(l, "load %d of %d:", &a, &b) == 2) {
+        r->step("Loading the executables - keep the game open", a - 1, b);
+    } else if (strstr(l, "CLOSE THE GAME NOW")) {
+        char why[128] = "";
+        sleep(3);   /* the helper is only just done loading */
+        if (app_running_id() > 0 && app_close_running(why, sizeof(why)) == 0) {
+            /* the helper goes on when the game is gone, whoever closed it */
+            r->step("Closing the game - if it stays open, close it yourself", 0, 0);
+            printf_notification("Closing the game.\nStill open in 30 seconds? Close it yourself.\nThen stay on the home screen.");
+        } else {
+            write_log(g_log_path, "GPU decrypt: the game could not be closed: %s", why[0] ? why : "not reported as running");
+            r->step("CLOSE THE GAME NOW (PS button, Options, Close Game)", 0, 0);
+            printf_notification("Close the game now.\nPS button, Options, Close Game.\nThen stay on the home screen.");
+        }
+    } else if (!strncmp(l, "game closed", 11)) {
+        r->step("Game closed - stay on the home screen", 0, 0);
+    } else if (!strncmp(l, "STEP C", 6)) {
+        r->step("Decrypting - stay on the home screen", 0, r->res->files);
+    } else if (!strncmp(l, "GOOD ", 5) || !strncmp(l, "BAD  ", 5)) {
+        /* placed when the helper is gone: no drive is written while the GPU works */
+        if (r->done_count < 128 && (r->done[r->done_count] = strdup(l))) r->done_count++;
+        r->step("Decrypting - stay on the home screen", r->done_count, r->res->files);
+    } else if (!strncmp(l, "STOP", 4)) {
+        snprintf(r->err, r->err_size, "%s", l + 4 + (l[4] == ' '));
+    } else if (!strncmp(l, "END ", 4)) {
+        r->ended = 1;
+    }
+}
+
+int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, const char *patch_dump, int fself,
+               gpudec_step_t step, gpudec_result_t *res, char *err, size_t err_size)
+{
+    run_t r = { .app_dir = app_dir, .half = {{app_dir, dump}, {patch_dir, patch_dump}}, .fself = fself, .step = step,
+                .res = res, .err = err, .err_size = err_size };
+    char line[1024];
+    size_t have = 0;
+    memset(res, 0, sizeof(*res));
+    err[0] = '\0';
+
+    if (gpudec_used()) snprintf(err, err_size, "restart the PS5 first");
+    else {
+        step("Preparing decryption - keep the game open", 0, 0);
+        drop_stale_copies();
+        int s = start_helper(err, err_size);
+        if (s >= 0) {
+            g_runs++;
+            mark(1);
+            for (;;) {
+                struct pollfd pf = { .fd = s, .events = POLLIN };
+                char c[512];
+                int rc = poll(&pf, 1, QUIET_MAX * 1000);
+                if (rc < 0 && errno == EINTR) continue;
+                if (rc <= 0) { snprintf(err, err_size, "the helper went silent"); break; }
+                ssize_t n = read(s, c, sizeof(c));
+                if (n <= 0) break;
+                for (ssize_t i = 0; i < n; i++) {
+                    if (c[i] == '\n') {
+                        while (have && line[have - 1] == '\r') have--;
+                        line[have] = '\0';
+                        on_line(&r, line);
+                        have = 0;
+                    } else if (have < sizeof(line) - 1) line[have++] = c[i];
+                }
+            }
+            close(s);
+            if (r.ended) mark(0);
+        }
+    }
+    if (r.ended && !r.right_game) snprintf(err, err_size, "another game was running, not %s", app_dir);
+    if (!r.ended && !err[0]) snprintf(err, err_size, "the helper ended early");
+    /* the update last: in one folder with the game its files are the ones that count */
+    for (int half = 0; half < 2; half++)
+        for (int i = 0; i < r.done_count; i++) {
+            char *l = strdup(r.done[i]);
+            if (!half) step("Moving the decrypted files into the dump", i, r.done_count);
+            if (l) on_file(&r, l, half);
+            free(l);
+        }
+    for (int i = 0; i < r.done_count; i++) free(r.done[i]);
+    for (int half = 0; half < 2; half++) {
+        char p[PATH_MAX];
+        snprintf(p, sizeof(p), GPUDEC_WORK "/%s", r.half[half].mount);
+        if (r.half[half].mount[0]) prune(p);
+    }
+    prune(GPUDEC_WORK "/encrypted");
+    res->encrypted = count_selfs(res->files, step);
+    write_log(g_log_path, "GPU decrypt: %d files were encrypted when copied, %d still are", selflist_count(), res->encrypted);
+    return r.ended && r.right_game ? 0 : -1;
+}

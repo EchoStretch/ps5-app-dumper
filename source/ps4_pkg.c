@@ -24,6 +24,8 @@ along with this program; see the file COPYING. If not, see
 
 #include "ps4_pkg.h"
 #include "utils.h"
+#include "selflist.h"
+#include "sums.h"
 
 /* ------------------- Endian Swap ------------------- */
 static inline uint16_t bswap_16(uint16_t v) {
@@ -216,7 +218,9 @@ int unpkg_ps4(const char *pkgfn, const char *tidpath) {
 
         int out = open(full, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (out != -1) {
-            write(out, buf, sz);
+            selflist_note(full, buf, sz);
+            if (write(out, buf, sz) == (ssize_t)sz) sums_add_buffer(full, buf, sz);
+            else sums_fail(full);
             close(out);
             extracted++;
             write_log(g_log_path, "unpkg: Extracted %s (%u bytes)", clean, sz);

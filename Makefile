@@ -23,10 +23,19 @@ endif
 # files earlier Makefiles generated into source/ may still lie around
 WHB_SOURCES := $(filter-out source/web_assets.c source/tile_assets.c source/self_elf.c source/self_elf_none.c, \
                             $(wildcard source/*.c))
+# the 14.10 decryption helper, a payload of its own that source/gpudec.c starts
+WHB_SOURCES += build/gpudec_elf.c
 # the dumper's pretend console is harness/, which fakes titles and drives too
 WHB_NO_SIM  := 1
 
 include $(WHB_ROOT)/webhb/webhb.mk
+
+build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/selfpager.c include/selfpager.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Werror -Wno-unused-function -Iinclude $(WHB_INC) -o $@ tools/selfprobe/gpuall.c
+
+build/gpudec_elf.c: build/gpudec.elf
+	$(WHB_ROOT)/tools/bin2c.sh $< gpudec_elf > $@
 
 clean: clean-legacy
 clean-legacy:

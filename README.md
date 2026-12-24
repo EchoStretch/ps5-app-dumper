@@ -69,7 +69,7 @@ Before a dump starts, single or queued, its size is compared with the free space
 
   * Repository: [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 
-* A PS5 able to run payloads (Jailbroken 1.00 - 13.60, 14.00 - 14.23).
+* A PS5 able to run payloads (Jailbroken 1.00 - 13.60). From 14.00 on, decrypting the usual way crashes the console. On **14.10** the payload has the GPU do it instead (experimental, PS4 games not tried yet): it closes the game after the copy, and says when the PS5 has to be restarted. On other 14.xx files are copied but **executables stay encrypted**.
 
   * The web interface and what came with it - starting titles, the home-screen shortcut, replacing a running copy - have been tested on firmware **5.10** and **12.00**. They go through system services that differ between firmwares, so other versions may behave differently; the dump itself does not depend on them.
 
@@ -78,6 +78,13 @@ Before a dump starts, single or queued, its size is compared with the free space
 * **elfldr.elf** — all delivery methods require `elfldr.elf` running on the PS5 to accept and execute incoming payloads. Download: [https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21). On 14.xx use [v0.28](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.28) or newer.
 
 ---
+
+## Checking a copied dump
+Every dump gets a list of SHA-256 checksums next to its folder, `<folder>.sha256`, worked out from the game while it is copied. Copy it along with the dump, then check the copy on a computer with Python 3:
+
+    python3 tools/verify-dumps/verify-dumps.py FOLDER_WITH_DUMPS
+
+It reports files that are different, missing or could not be copied, and changes nothing. Dumps made without a list only get a quick check; `--make` writes a list from the files as they are, to check later copies against.
 
 ## Building
 
@@ -227,5 +234,8 @@ or from the toast of a build that let them in.
 * Project repository: [https://github.com/EchoStretch/ps5-app-dumper](https://github.com/EchoStretch/ps5-app-dumper)
 * PS5 Payload SDK (John Tornblom / pacbrew-repo): [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 * PS5-SELF-Pager ( By Idlesauce): [https://github.com/idlesauce/ps5-self-pager](https://github.com/idlesauce/ps5-self-pager)
+* 14.10 GPU decryption, copy checksums and the dump checker: zefie, written with Claude
+* PS5 HW Probe ( By alexmi256), how a payload sends commands to the GPU: [https://github.com/alexmi256/ps5-hw-probe](https://github.com/alexmi256/ps5-hw-probe)
+* galberik-userland ( By mja00), the GPU page table layout: [https://github.com/mja00/galberik-userland](https://github.com/mja00/galberik-userland)
 * PS4-App-Dumper ( By Alazif @ Scene-Collective): [https://github.com/Scene-Collective/ps4-app-dumper](https://github.com/Scene-Collective/ps4-app-dumper)
 ---

@@ -254,6 +254,20 @@ static void drop_stale_link(const char *src)
     title_drop_mount_link(id, src);
 }
 
+/* A dump's checksum list goes where its folder goes. to = NULL deletes it,
+   copy is for another drive. */
+static void sums_follow(const char *from, const char *to, int copy)
+{
+    char a[512], b[512];
+    snprintf(a, sizeof(a), "%s" DUMP_SUMS_SUFFIX, from);
+    if (!file_exists(a)) return;
+    if (!to) { unlink(a); return; }
+    snprintf(b, sizeof(b), "%s" DUMP_SUMS_SUFFIX, to);
+    if ((copy ? fs_copy_file(a, b) : rename(a, b)) != 0)
+        write_log(g_log_path, "Checksums: %s stayed behind (errno %d)", a, errno);
+    else if (copy) unlink(a);
+}
+
 static void *move_thread(void *arg)
 {
     move_req_t *req = arg;
@@ -281,6 +295,7 @@ static void *move_thread(void *arg)
     }
 
     if (file_exists(req->src_info)) fs_copy_file(req->src_info, req->dst_info);
+    sums_follow(req->src, req->dst, 1);
 
     int left = dump_remove_tree(req->src);
     unlink(req->src_info);
@@ -330,6 +345,7 @@ void dumplib_rename_all(int with_titles, int with_internal, dumplib_rename_repor
             r->failed++;
             continue;
         }
+        sums_follow(from, to, 0);
         if (file_exists(info_from)) {
             if (rename(info_from, info_to) == 0) dump_info_set_string(dest, target, "folder", target);
             else write_log(g_log_path, "Rename: info file %s stayed behind (errno %d)", info_from, errno);
@@ -395,6 +411,7 @@ int dumplib_move(const char *mount, const char *dir, const char *folder,
             FAIL("could not move it (%s)", strerror(e));
         }
         if (file_exists(req->src_info)) rename(req->src_info, req->dst_info);
+        sums_follow(req->src, req->dst, 0);
         drop_stale_link(req->src);
         move_finish(MOVE_DONE, "%s is now in %s", folder, dest_dir);
         free(req);
@@ -454,6 +471,7 @@ static void *delete_thread(void *arg)
     int left = dump_remove_tree(req->src);
     if (left == 0) {
         unlink(req->src_info);
+        sums_follow(req->src, NULL, 0);
         drop_stale_link(req->src);
         move_finish(MOVE_DONE, "%s was deleted", g_move.folder);
     } else {
