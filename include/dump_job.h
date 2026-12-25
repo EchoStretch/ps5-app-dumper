@@ -50,6 +50,7 @@ typedef struct {
     time_t      started;
     time_t      copy_started;     /* when bytes began to move, 0 before that */
     time_t      finished;
+    long long   eta;              /* seconds left to copy, -1 unknown */
 } job_status_t;
 
 #define JOB_ERR_EXISTS (-2)

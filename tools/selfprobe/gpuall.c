@@ -26,6 +26,23 @@ typedef struct {
     uint8_t *seg[MAX_SEG];
 } file_t;
 
+/* What the dumper follows the run by and tells the user. SAY is for tests:
+   DEC_QUIET leaves its text out of the build. */
+#ifdef DEC_QUIET
+static void TELL(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    printf("> ");
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf("\n");
+    fflush(stdout);
+    usleep(150000);
+}
+#else
+#define TELL SAY
+#endif
+
 static file_t files[MAX_FILES];
 static int count, too_many;
 static char roots[2][32]; /* the game's mounts: PPSA12345-app0, or CUSA12345-app0 and -patch0 */
@@ -129,7 +146,7 @@ static int load(file_t *f) {
             f->seg[i] = m;
             for (uint64_t o = 0; o < len; o += LOCK_STEP) {
                 uint64_t n = len - o < LOCK_STEP ? len - o : LOCK_STEP;
-                if (len > LOCK_STEP) SAY("  segment %d: %lu of %lu MB", i, (unsigned long)(o >> 20), (unsigned long)(len >> 20));
+                if (len > LOCK_STEP) TELL(".");     /* a sign of life, the dumper waits for it */
                 if (mlock(m + o, n)) {
                     SAY("%s: segment %d page in refused at %lx, errno %d", f->rel, i, (unsigned long)o, errno);
                     drop(f);
@@ -152,6 +169,7 @@ static void gpu_release(void) {
     munmap(plain, COPY_LEN);
     big = gpu_mem = plain = NULL;
     SAY("GPU memory released: %x %x %x %x", a, b, c, d);
+    if (a || b || c || d) TELL("CLEANUP failed");
 }
 
 static int big_start(void) {
@@ -233,7 +251,7 @@ static int finish(file_t *f) {
         if (n <= 0 || memcmp(again, elf + o, n)) saved = 0; else o += n;
     }
     if (fd >= 0) close(fd);
-    SAY("%s %s, %lu bytes, %s", good ? "GOOD" : "BAD ", f->rel, (unsigned long)f->elf_size, saved ? "saved" : "NOT SAVED");
+    TELL("%s %s, %lu bytes, %s", good ? "GOOD" : "BAD ", f->rel, (unsigned long)f->elf_size, saved ? "saved" : "NOT SAVED");
     if (!saved) good = 0;
 out:
     munmap(elf, f->elf_size);
@@ -284,14 +302,14 @@ static int still_mounted(void) {
 }
 
 static int wait_gone(void) {
-    SAY("STEP B >>> CLOSE THE GAME NOW: PS button, Options on the game, Close Game <<<");
+    TELL("CLOSE THE GAME NOW");
     int left = 300, gone = 0;
     while (left-- > 0 && gone < 3) { sleep(1); gone = game_process() == 0 ? gone + 1 : 0; }
-    if (gone < 3) { SAY("STOP the game was not closed in 5 minutes"); return -1; }
-    SAY("game closed, wait 20 seconds for the GPU to be free");
+    if (gone < 3) { TELL("STOP the game was not closed in 5 minutes"); return -1; }
+    TELL("game closed");
     sleep(20);
-    if (game_process() != 0) { SAY("STOP a game is running again"); return -1; }
-    if (still_mounted()) { SAY("STOP the game's files are still mounted"); return -1; }
+    if (game_process() != 0) { TELL("STOP a game is running again"); return -1; }
+    if (still_mounted()) { TELL("STOP the game's files are still mounted"); return -1; }
     SAY("the game's files are unmounted");
     return 0;
 }
@@ -303,54 +321,55 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGALRM, stalled);
     SAY("START GPU ALL fw %08x", kernel_get_fw_version());
-    if ((kernel_get_fw_version() >> 16) != 0x1410) { SAY("STOP only checked on 14.10"); return 1; }
-    if (find_roots() || game_process() != 1) { SAY("STOP no game is running"); return 1; }
+    if ((kernel_get_fw_version() >> 16) != 0x1410) { TELL("STOP only checked on 14.10"); return 1; }
+    if (find_roots() || game_process() != 1) { TELL("STOP no game is running"); return 1; }
 
-    SAY("STEP A game open: find and copy the executables of %s", roots[0]);
+    TELL("STEP A executables of %s", roots[0]);
     for (int i = 0; i < root_count; i++) find_files(roots[i], 0);
     qsort(files, count, sizeof(files[0]), by_size);
     for (int i = 0; i < count; i++) total += files[i].size;
-    SAY("%d files, %lu MB", count, (unsigned long)(total >> 20));
-    if (!count || too_many) { SAY("STOP file list"); return 1; }
+    TELL("%d files, %lu MB", count, (unsigned long)(total >> 20));
+    if (!count || too_many) { TELL("STOP error 1"); return 1; }
     mkdir(ROOT, 0755);
     need = total * 3 + (256ul << 20); /* copies, results, room to spare */
-    if (statfs(ROOT, &fs)) { SAY("STOP free space unknown, errno %d", errno); return 1; }
+    if (statfs(ROOT, &fs)) { TELL("STOP free space unknown, errno %d", errno); return 1; }
     uint64_t space = (uint64_t)fs.f_bavail * fs.f_bsize;
     SAY("free space %lu MB, wanted %lu MB", (unsigned long)(space >> 20), (unsigned long)(need >> 20));
-    if (space < need) { SAY("STOP not enough space"); return 1; }
+    if (space < need) { TELL("STOP not enough space on the console: %lu MB free, %lu MB needed", (unsigned long)(space >> 20), (unsigned long)(need >> 20)); return 1; }
     for (int i = 0; i < count; i++)
-        if (copy_in(&files[i])) { SAY("STOP copying %s, errno %d", files[i].rel, errno); forget_copies(); return 1; }
-        else if (read_headers(&files[i])) { SAY("STOP headers of %s", files[i].rel); forget_copies(); return 1; }
+        if (copy_in(&files[i])) { TELL("STOP copying %s, errno %d", files[i].rel, errno); forget_copies(); return 1; }
+        else if (read_headers(&files[i])) { TELL("STOP error 2: %s", files[i].rel); forget_copies(); return 1; }
     SAY("all copied");
 
     SAY("STEP B game open: load, smallest first. This is the risky part");
-    if (init() || !in_data(vnodepagerops_addr) || !in_data(selfpagerops_addr)) { SAY("STOP pager table"); forget_copies(); return 1; }
+    if (init() || !in_data(vnodepagerops_addr) || !in_data(selfpagerops_addr)) { TELL("STOP error 3"); forget_copies(); return 1; }
     uint64_t authid = kernel_get_ucred_authid(-1);
-    if (!authid || kernel_set_ucred_authid(-1, SHELLCORE_AUTHID)) { SAY("STOP authid"); forget_copies(); return 1; }
+    if (!authid || kernel_set_ucred_authid(-1, SHELLCORE_AUTHID)) { TELL("STOP error 4"); forget_copies(); return 1; }
     for (int i = 0; i < count && refused < 3; i++) {
-        SAY("load %d of %d: %s, %lu KB", i + 1, count, files[i].rel, (unsigned long)(files[i].size >> 10));
+        SAY("%s, %lu KB", files[i].rel, (unsigned long)(files[i].size >> 10));
+        TELL("load %d of %d:", i + 1, count);
         if (load(&files[i])) refused++;
         else { loaded++; held += files[i].elf_size; }
     }
     int back = kernel_set_ucred_authid(-1, authid);
     SAY("%d of %d loaded, %lu MB held", loaded, count, (unsigned long)(held >> 20));
-    if (!loaded || back) { SAY("STOP nothing to do (%d)", back); forget_copies(); return 1; }
+    if (!loaded || back) { TELL("STOP error 5 (%d)", back); forget_copies(); return 1; }
 
     if (wait_gone()) { for (int i = 0; i < count; i++) drop(&files[i]); forget_copies(); return 1; }
-    if (gpu_start()) return 1;
-    if (big_start()) { SAY("STOP large buffer"); return 1; }
+    if (gpu_start()) { TELL("STOP error 6"); return 1; }
+    if (big_start()) { TELL("STOP error 7"); return 1; }
     /* the same in every run of one boot, unless a run left memory behind */
     SAY("GPU memory at %lx and %lx", (unsigned long)gpu_phys, (unsigned long)big_phys);
     quiet = 1;
-    SAY("STEP C no game open: copy out, check, save to %s", ROOT);
+    TELL("STEP C");
     for (int i = 0; i < count; i++) {
         if (!files[i].loaded) continue;
         int rc = finish(&files[i]);
-        if (rc < 0) { SAY("STOP the GPU stopped answering, %d good files saved. Restart the PS5.", good); return 3; }
+        if (rc < 0) { TELL("STOP error 8 after %d good files. Restart the PS5.", good); return 3; }
         good += rc;
     }
     gpu_release();
     forget_copies();
-    SAY("END %d of %d files GOOD, in %s", good, count, ROOT);
+    TELL("END %d of %d", good, count);
     return 0;
 }

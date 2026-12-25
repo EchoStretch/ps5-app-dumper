@@ -55,11 +55,11 @@ static void json_job(sb_t *sb, const job_status_t *job)
         sb_printf(sb, ",\"step\":{\"done\":%d,\"total\":%d,\"started\":%lld}",
                   job->step_done, job->step_total, (long long)job->step_started);
     sb_printf(sb, ",\"totalBytes\":%llu,\"copiedBytes\":%llu,"
-                  "\"started\":%lld,\"copyStarted\":%lld,\"finished\":%lld,\"now\":%lld}",
+                  "\"started\":%lld,\"copyStarted\":%lld,\"finished\":%lld,\"now\":%lld,\"eta\":%lld}",
               (unsigned long long)job->total_bytes,
               (unsigned long long)job->copied_bytes,
               (long long)job->started, (long long)job->copy_started,
-              (long long)job->finished, (long long)time(NULL));
+              (long long)job->finished, (long long)time(NULL), job->eta);
 }
 
 static void json_queue(sb_t *sb, const queue_status_t *q)

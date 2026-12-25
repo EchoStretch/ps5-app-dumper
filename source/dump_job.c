@@ -346,7 +346,7 @@ static void *worker(void *arg)
         snprintf(note, sizeof(note), " - %d of %d executables decrypted%s%s%s%s",
                  dec.good + dec.unverified, dec.files, bad ? " (" : "", bad ? why : "", bad ? ")" : "",
                  gpudec_used() ? ". Restart the PS5" : "");
-        write_log(g_log_path, "GPU decrypt: %d of %d good, %d not verified, %d encrypted files left in the dump%s%s",
+        write_log(g_log_path, "Decryption: %d of %d good, %d not verified, %d encrypted files left in the dump%s%s",
                   dec.good, dec.files, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
         if (dec.misplaced)
             write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
@@ -522,6 +522,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     /* the copy routines report progress through these globals */
     folder_size_current = 0;
     total_bytes_copied  = 0;
+    folder_files = files_copied = 0;
     copy_failed_count   = 0;
     selflist_reset();
     playgo_skip_reset();
@@ -592,6 +593,7 @@ void job_get_status(job_status_t *out)
             out->total_bytes = (uint64_t)folder_size_current + dlc_bytes;
         out->copied_bytes = (uint64_t)total_bytes_copied;
         out->copy_started = copy_start_time;
+        out->eta = copy_eta(out->total_bytes);
 
         strncpy(out->current_file, current_copied, sizeof(out->current_file) - 1);
         out->current_file[sizeof(out->current_file) - 1] = '\0';

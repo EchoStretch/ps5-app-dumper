@@ -27,6 +27,8 @@ along with this program; see the file COPYING. If not, see
 #include <sys/mman.h>
 #include <sys/aio.h>
 #include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
 
 #include "playgo_skip.h"
 #include "selflist.h"
@@ -40,6 +42,8 @@ size_t total_bytes_copied = 0;
 char current_copied[256] = {0};
 int progress_thread_run = 1;
 time_t copy_start_time = 0;
+size_t folder_files = 0;
+size_t files_copied = 0;
 pthread_t progress_thread = 0;
 
 
@@ -291,7 +295,7 @@ static int fs_ncopy(int fd_in, int fd_out, size_t size, SHA256_CTX *sum)
         if (fs_nwrite(fd_out, buf, n)) return -1;
         if (sum) sha256_update(sum, (uint8_t *)buf, n);
 
-        total_bytes_copied += n;
+        __atomic_fetch_add(&total_bytes_copied, n, __ATOMIC_RELAXED);
         copied += n;
     }
     return 0;
@@ -359,7 +363,7 @@ static int fs_ncopy_large(int src, int dst, size_t size, SHA256_CTX *sum)
     if((size_t)put != n) { errno = EIO; goto done; }    /* a full or failing drive can take part of a block */
 
     copied += n;
-    total_bytes_copied += n;
+    __atomic_fetch_add(&total_bytes_copied, n, __ATOMIC_RELAXED);
   }
   ret = 0;
 
@@ -369,6 +373,18 @@ done:;
   free(cb);
   errno = err;
   return ret;
+}
+
+#define SMALL_FILE 0x100000
+
+/* update UI string */
+static void show_current(const char *path)
+{
+    static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mtx);
+    strncpy(current_copied, path, sizeof(current_copied)-1);
+    current_copied[sizeof(current_copied)-1] = '\0';
+    pthread_mutex_unlock(&mtx);
 }
 
 int fs_copy_file(const char *src, const char *dst)
@@ -393,11 +409,9 @@ int fs_copy_file(const char *src, const char *dst)
     if (got > 0) selflist_note(dst, first, (size_t)got);
     if (sum) sha256_init(sum);
 
-    /* update UI string */
-    strncpy(current_copied, src, sizeof(current_copied)-1);
-    current_copied[sizeof(current_copied)-1] = '\0';
+    show_current(src);
 
-    if (st.st_size < 0x100000) {
+    if (st.st_size < SMALL_FILE) {
         ret = fs_ncopy(src_fd, dst_fd, st.st_size, sum);
     } else {
         ret = fs_ncopy_large(src_fd, dst_fd, st.st_size, sum);
@@ -421,29 +435,253 @@ cleanup:
 
 int copy_failed_count = 0;
 
+static void copy_failed(const char *src, long long size, int err)
+{
+    __atomic_fetch_add(&copy_failed_count, 1, __ATOMIC_RELAXED);
+    write_log(g_log_path, "Copy FAILED: %s (%lld bytes, errno %d%s)", src, size, err, err ? "" : ": short read");
+}
+
 int copy_file_track(const char *src, const char *dst)
 {
     if (copy_start_time == 0) copy_start_time = time(NULL);
-    size_t before = total_bytes_copied;
     errno = 0;      /* a short read sets none, and an old one misleads */
     int ret = fs_copy_file(src, dst);
     if (ret != 0 && !abort_requested()) {
         int err = errno;
         struct stat st;
         long long size = stat(src, &st) == 0 ? (long long)st.st_size : -1;
-        copy_failed_count++;
-        write_log(g_log_path, "Copy FAILED: %s (%lld of %lld bytes, errno %d%s)", src,
-                  (long long)(total_bytes_copied - before), size, err, err ? "" : ": short read");
+        copy_failed(src, size, err);
     }
+    __atomic_fetch_add(&files_copied, 1, __ATOMIC_RELAXED);
     return ret;
 }
 
+/* Small files cost the time it takes to open, create and close them, not the
+   time their bytes take. So several are under way at once, each read and
+   written in one piece, while the folder walk goes on. */
+#define SMALL_THREADS 8
+#define SMALL_QUEUE   64
+
+typedef struct { char src[1024], dst[1024]; size_t size; mode_t mode; } small_file_t;
+
+typedef struct small_pool small_pool_t;
+typedef struct {
+    small_pool_t *pool;
+    pthread_t     tid;
+    int           busy;
+    small_file_t  file;
+    uint8_t      *buf;
+} small_worker_t;
+
+struct small_pool {
+    pthread_mutex_t mtx;
+    pthread_cond_t  work, moved;
+    small_file_t    queue[SMALL_QUEUE];
+    int             head, count, busy, closing, threads;
+    unsigned        finished;               /* changes with every file that is over */
+    uint64_t        bytes, read_ns, write_ns;
+    time_t          started;
+    small_worker_t  worker[SMALL_THREADS];
+};
+
+static uint64_t now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+static void copy_small(small_worker_t *w)
+{
+    const small_file_t *f = &w->file;
+    size_t got = 0, put = 0;
+    int err = 0;
+
+    show_current(f->src);
+    const uint64_t t0 = now_ns();
+    int fd = open(f->src, O_RDONLY);
+    if (fd < 0) err = errno;
+    while (fd >= 0 && got < f->size) {
+        ssize_t n = read(fd, w->buf + got, f->size - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) err = errno;
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    if (fd >= 0) close(fd);
+    int ok = fd >= 0 && got == f->size;
+
+    const uint64_t t1 = now_ns();
+    if (ok) {
+        fd = open(f->dst, O_WRONLY | O_CREAT | O_TRUNC, f->mode | 0600);
+        if (fd < 0) { err = errno; ok = 0; }
+        while (ok && put < got) {
+            ssize_t n = write(fd, w->buf + put, got - put);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { err = n < 0 ? errno : EIO; ok = 0; break; }
+            put += (size_t)n;
+        }
+        if (fd >= 0 && close(fd) != 0 && ok) { err = errno; ok = 0; }
+    }
+    const uint64_t t2 = now_ns();
+
+    if (ok) {
+        selflist_note(f->dst, w->buf, got);
+        sums_add_buffer(f->dst, w->buf, got);
+    } else {
+        sums_fail(f->dst);
+        copy_failed(f->src, (long long)f->size, err);
+    }
+    __atomic_fetch_add(&total_bytes_copied, put, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&files_copied, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&w->pool->bytes, put, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&w->pool->read_ns, t1 - t0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&w->pool->write_ns, t2 - t1, __ATOMIC_RELAXED);
+}
+
+static void *small_thread(void *arg)
+{
+    small_worker_t *w = arg;
+    small_pool_t *p = w->pool;
+
+    pthread_mutex_lock(&p->mtx);
+    for (;;) {
+        while (!p->count && !p->closing) pthread_cond_wait(&p->work, &p->mtx);
+        if (abort_requested() || copy_stalled) p->count = 0;
+        if (!p->count) {
+            if (p->closing) break;
+            pthread_cond_broadcast(&p->moved);
+            continue;
+        }
+        w->file = p->queue[p->head];
+        p->head = (p->head + 1) % SMALL_QUEUE;
+        p->count--;
+        p->busy++;
+        w->busy = 1;
+        pthread_cond_broadcast(&p->moved);
+        pthread_mutex_unlock(&p->mtx);
+
+        copy_small(w);
+
+        pthread_mutex_lock(&p->mtx);
+        w->busy = 0;
+        p->busy--;
+        p->finished++;
+        pthread_cond_broadcast(&p->moved);
+    }
+    pthread_mutex_unlock(&p->mtx);
+    return NULL;
+}
+
+/* Waits, with the lock held, until at most this many files are queued and in
+   work. Like aio_wait_bounded it gives up when none of them gets anywhere. */
+static int small_wait(small_pool_t *p, int queued, int busy)
+{
+    unsigned seen = p->finished;
+    int idle = 0;
+    while (p->count > queued || p->busy > busy) {
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec++;
+        int rc = pthread_cond_timedwait(&p->moved, &p->mtx, &until);
+        if (p->finished != seen) { seen = p->finished; idle = 0; }
+        else if (rc == ETIMEDOUT) idle++;
+        if (idle < (abort_requested() ? 30 : STALL_SECONDS)) continue;
+
+        copy_stalled = 1;
+        for (int i = 0; i < p->threads; i++) {
+            if (!p->worker[i].busy) continue;
+            show_current(p->worker[i].file.src);
+            sums_fail(p->worker[i].file.dst);
+            write_log(g_log_path, "No answer while copying %s", p->worker[i].file.src);
+        }
+        return -1;
+    }
+    return 0;
+}
+
+static small_pool_t *small_start(void)
+{
+    small_pool_t *p = calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    pthread_mutex_init(&p->mtx, NULL);
+    pthread_cond_init(&p->work, NULL);
+    pthread_cond_init(&p->moved, NULL);
+    p->started = time(NULL);
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+    for (int i = 0; i < SMALL_THREADS; i++) {
+        small_worker_t *w = &p->worker[p->threads];
+        w->pool = p;
+        if (!(w->buf = malloc(SMALL_FILE))) break;
+        if (pthread_create(&w->tid, &attr, small_thread, w) != 0) { free(w->buf); break; }
+        p->threads++;
+    }
+    pthread_attr_destroy(&attr);
+    if (!p->threads) { free(p); return NULL; }
+    return p;
+}
+
+static void small_add(small_pool_t *p, const char *src, const char *dst, const struct stat *st)
+{
+    pthread_mutex_lock(&p->mtx);
+    if (small_wait(p, SMALL_QUEUE - 1, SMALL_THREADS) == 0) {
+        small_file_t *f = &p->queue[(p->head + p->count) % SMALL_QUEUE];
+        snprintf(f->src, sizeof(f->src), "%s", src);
+        snprintf(f->dst, sizeof(f->dst), "%s", dst);
+        f->size = (size_t)st->st_size;
+        f->mode = st->st_mode & 07777;
+        p->count++;
+        pthread_cond_signal(&p->work);
+    }
+    pthread_mutex_unlock(&p->mtx);
+}
+
+/* Returns when every file handed over is on the drive. */
+static void small_finish(small_pool_t *p)
+{
+    pthread_mutex_lock(&p->mtx);
+    int stalled = copy_stalled || small_wait(p, 0, 0) != 0;
+    p->closing = 1;
+    pthread_cond_broadcast(&p->work);
+    pthread_mutex_unlock(&p->mtx);
+
+    if (stalled) {      /* a thread may never come back: all of it stays theirs */
+        for (int i = 0; i < p->threads; i++) pthread_detach(p->worker[i].tid);
+        return;
+    }
+    for (int i = 0; i < p->threads; i++) {
+        pthread_join(p->worker[i].tid, NULL);
+        free(p->worker[i].buf);
+    }
+    if (p->finished >= 100)
+        write_log(g_log_path, "Small files: %u with %.1f MB, folder done in %lld s; per file %.1f ms to read, %.1f ms to write, %d at once",
+                  p->finished, (double)p->bytes / 1048576.0, (long long)(time(NULL) - p->started),
+                  (double)p->read_ns / 1e6 / p->finished, (double)p->write_ns / 1e6 / p->finished, p->threads);
+    pthread_cond_destroy(&p->work);
+    pthread_cond_destroy(&p->moved);
+    pthread_mutex_destroy(&p->mtx);
+    free(p);
+}
+
+static void copy_tree(const char *src, const char *dst, small_pool_t *pool);
+
 void copy_dir_recursive_tracked(const char *src, const char *dst)
+{
+    if (copy_start_time == 0) copy_start_time = time(NULL);
+    small_pool_t *pool = small_start();     /* without one, file by file */
+    copy_tree(src, dst, pool);
+    if (pool) small_finish(pool);
+}
+
+static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
 {
     DIR *d = opendir(src);
     if (!d) {
         if (errno != ENOENT) {      /* not every title has every folder */
-            copy_failed_count++;
+            __atomic_fetch_add(&copy_failed_count, 1, __ATOMIC_RELAXED);
             write_log(g_log_path, "Copy FAILED: folder %s (errno %d)", src, errno);
             sums_fail(dst);
         }
@@ -472,11 +710,13 @@ void copy_dir_recursive_tracked(const char *src, const char *dst)
         if (stat(src_path, &st) == 0)
         {
             if (S_ISDIR(st.st_mode))
-                copy_dir_recursive_tracked(src_path, dst_path);
+                copy_tree(src_path, dst_path, pool);
+            else if (S_ISREG(st.st_mode) && pool && st.st_size < SMALL_FILE)
+                small_add(pool, src_path, dst_path, &st);
             else if (S_ISREG(st.st_mode))
                 copy_file_track(src_path, dst_path);
         } else {
-            copy_failed_count++;
+            __atomic_fetch_add(&copy_failed_count, 1, __ATOMIC_RELAXED);
             write_log(g_log_path, "Copy FAILED: %s (errno %d)", src_path, errno);
             sums_fail(dst_path);
         }
@@ -485,6 +725,29 @@ void copy_dir_recursive_tracked(const char *src, const char *dst)
 }
 
 void size_walker(const char *path, size_t *acc)
+{
+    size_t files = 0;
+    tree_walker(path, acc, &files);
+}
+
+/* Seconds the copy still needs, -1 when that cannot be said. A file counts
+   as some bytes more than it has, for the time opening and creating it takes:
+   by bytes alone, a folder of tiny files makes hours look like days. */
+#define FILE_COST 0x100000
+long long copy_eta(uint64_t total)
+{
+    const uint64_t bytes = total_bytes_copied;
+    const double elapsed = copy_start_time ? difftime(time(NULL), copy_start_time) : 0;
+    double done = (double)bytes, left = total > bytes ? (double)(total - bytes) : 0;
+    if (folder_files) {
+        const size_t n = files_copied < folder_files ? files_copied : folder_files;
+        done += (double)n * FILE_COST;
+        left += (double)(folder_files - n) * FILE_COST;
+    }
+    return elapsed > 0 && done > 0 ? (long long)(elapsed * left / done) : -1;
+}
+
+void tree_walker(const char *path, size_t *acc, size_t *files)
 {
     DIR *d = opendir(path);
     if (!d) return;
@@ -500,8 +763,8 @@ void size_walker(const char *path, size_t *acc)
         snprintf(sub, sizeof(sub), "%s/%s", path, dp->d_name);
         if (stat(sub, &st) == 0)
         {
-            if (S_ISDIR(st.st_mode)) size_walker(sub, acc);
-            else if (S_ISREG(st.st_mode)) *acc += (size_t)st.st_size;
+            if (S_ISDIR(st.st_mode)) tree_walker(sub, acc, files);
+            else if (S_ISREG(st.st_mode)) { *acc += (size_t)st.st_size; ++*files; }
         }
     }
     closedir(d);
@@ -519,7 +782,8 @@ void *progress_status_func(void *arg)
         double elapsed_sec = difftime(time(NULL), copy_start_time);
         double avg_speed_mb_s = elapsed_sec > 0 ? (double)total_bytes_copied / (1024.0*1024.0) / elapsed_sec : 0;
 
-        double est_sec = avg_speed_mb_s > 0 ? (double)remaining_bytes / (1024.0*1024.0) / avg_speed_mb_s : 0;
+        long long eta = copy_eta(folder_size_current);
+        double est_sec = eta > 0 ? (double)eta : 0;
 
         int pct = folder_size_current ? (int)((total_bytes_copied * 100) / folder_size_current) : 0;
         if (pct > 100) pct = 100;

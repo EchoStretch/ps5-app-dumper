@@ -16,7 +16,12 @@
 #include <unistd.h>
 #include <ps5/klog.h>
 
+#ifdef DEC_QUIET    /* no text, but the pause that comes with it stays */
+#include "webhb.h"
+#define write_log(p, ...) do { if (0) (write_log)(p, __VA_ARGS__); usleep(150000); } while (0)
+#endif
 #include "../../source/selfpager.c"
+#undef write_log
 
 #define SHELLCORE_AUTHID 0x4801000000000013ULL
 #define SANDBOX "/mnt/sandbox/pfsmnt"
@@ -41,7 +46,11 @@ int write_log(const char *path, const char *fmt, ...) {
     usleep(150000);             /* let it leave the console before the next step */
     return 0;
 }
+#ifdef DEC_QUIET
+#define SAY(...) do { if (0) write_log(g_log_path, __VA_ARGS__); usleep(150000); } while (0)
+#else
 #define SAY(...) write_log(g_log_path, __VA_ARGS__)
+#endif
 
 /* Addresses as offsets, so that two consoles can be compared. */
 static void say_ptr(const char *what, int i, uint64_t v) {

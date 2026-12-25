@@ -77,6 +77,13 @@ static void copy_meta_file(const char *tmpl, const char *title_id,
     fname = fname ? fname + 1 : tmpl;
     snprintf(dst, sizeof(dst), "%s/sce_sys/%s", dst_base, fname);
 
+    if (!file_exists(src)) {        /* titles on USB extended storage have theirs elsewhere */
+        char ext[256];
+        snprintf(ext, sizeof(ext), "external/%s", title_id);
+        snprintf(src, sizeof(src), tmpl, ext);
+        if (!file_exists(src)) snprintf(src, sizeof(src), tmpl, title_id);
+    }
+
     if (fs_copy_file(src, dst) == 0) {
         write_log(logpath, "Copied meta: %s", dst);
     } else {

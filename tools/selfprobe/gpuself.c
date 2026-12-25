@@ -13,7 +13,11 @@
 #define main steps_main
 #include "probe.c"
 #undef main
+#ifdef DEC_QUIET
+#define main static __attribute__((unused)) gpucopy_main
+#else
 #define main gpucopy_main
+#endif
 #include "gpucopy.c"
 #undef main
 #include "gpuwalk.h"

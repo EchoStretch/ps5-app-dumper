@@ -18,6 +18,7 @@ along with this program; see the file COPYING. If not, see
 #define UTILS_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <time.h>
 #include <sys/types.h>
@@ -30,10 +31,14 @@ int fs_copy_file(const char *src, const char *dst);
 int copy_file_track(const char *src, const char *dst);
 void copy_dir_recursive_tracked(const char *src, const char *dst);
 void size_walker(const char *path, size_t *acc);
+void tree_walker(const char *path, size_t *acc, size_t *files);
+long long copy_eta(uint64_t total);
 void *progress_status_func(void *arg);
 
 extern size_t folder_size_current;
 extern size_t total_bytes_copied;
+extern size_t folder_files;         /* files of the running dump, 0 when not counted */
+extern size_t files_copied;
 extern int    copy_stalled;         /* a read or write never came back: only a restart helps */
 extern int    copy_failed_count;    /* files the running dump could not copy whole */
 extern char current_copied[256];

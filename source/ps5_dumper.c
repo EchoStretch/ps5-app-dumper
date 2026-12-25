@@ -109,11 +109,16 @@ int dump_ps5_ppsa_app(
     }
     folder_size_current = 0;
     total_bytes_copied = 0;
+    folder_files = files_copied = 0;
     copy_start_time = 0;
     current_copied[0] = '\0';
 
     /* ------------------- 3. CALCULATE TOTAL SIZE ------------------- */
-    size_walker(src_game, &folder_size_current);
+    size_t files = 0;
+    tree_walker(src_game, &folder_size_current, &files);
+    const size_t skipped = (size_t)playgo_skip_count();
+    folder_files = files > skipped ? files - skipped : 0;
+    write_log(logpath, "%zu files, %.1f GB", folder_files, folder_size_current / 1073741824.0);
     if (folder_size_current > playgo_skip_bytes()) folder_size_current -= playgo_skip_bytes();
     if (folder_size_current == 0) {
         write_log(logpath, "Warning: No files found in %s", src_game);

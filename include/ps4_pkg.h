@@ -126,6 +126,7 @@ struct file_entry {
 /*  Public API                                                          */
 /* --------------------------------------------------------------------- */
 int isfpkg_ps4(const char *pkgfn);
+int ps4_pkg_find(const char *pkgfn, uint32_t type, uint32_t *offset, uint32_t *size);
 int unpkg_ps4(const char *pkgfn, const char *tidpath);
 
 #endif /* PKG_H */

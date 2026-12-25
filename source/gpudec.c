@@ -131,7 +131,7 @@ static int place(const char *from, const char *to, unsigned long want)
     char tmp[PATH_MAX], magic[4] = {0};
     unsigned long done = 0;
     ssize_t n = -1;
-    snprintf(tmp, sizeof(tmp), "%s.gpudec", to);
+    snprintf(tmp, sizeof(tmp), "%s.part", to);
     int in = open(from, O_RDONLY), out = in < 0 ? -1 : open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out >= 0)
         while ((n = read(in, buf, sizeof(buf))) > 0) {
@@ -212,7 +212,7 @@ static int start_helper(char *err, size_t err_size)
     for (size_t o = 0; o < gpudec_elf_len; ) {
         ssize_t n = send(s, gpudec_elf + o, gpudec_elf_len - o, MSG_NOSIGNAL);
         if (n <= 0) {
-            snprintf(err, err_size, "sending the helper to elfldr failed");
+            snprintf(err, err_size, "it could not be started");
             close(s);
             return -1;
         }
@@ -255,25 +255,25 @@ static void on_file(run_t *r, char *l, int half)
     if (!dump[0]) { unlink(from); return; }     /* this half is not dumped */
     snprintf(to, sizeof(to), "%s/%s", dump, rel);
     if (place(from, to, size)) {
-        write_log(g_log_path, "GPU decrypt: could not put %s into the dump, errno %d; it is still in %s", rel, errno, from);
+        write_log(g_log_path, "Could not put %s into the dump, errno %d; it is still in %s", rel, errno, from);
         return;
     }
     if (same(from, to)) unlink(from);
     else {
-        write_log(g_log_path, "GPU decrypt: %s reads back wrong from the dump, a good copy is in %s", rel, from);
+        write_log(g_log_path, "%s reads back wrong from the dump, a good copy is in %s", rel, from);
         r->res->misplaced++;
         return;
     }
     if (good) r->res->good++;
     else {
         r->res->unverified++;
-        write_log(g_log_path, "GPU decrypt: placed %s without a matching SHA-256", rel);
+        write_log(g_log_path, "Not verified, its SHA-256 does not match: %s", rel);
     }
     if (r->fself) {
         snprintf(tmp, sizeof(tmp), "%s.tmp", to);
         if (!rename(to, tmp)) {
             if (elf2fself(tmp, to) == 0) unlink(tmp);
-            else { rename(tmp, to); write_log(g_log_path, "GPU decrypt: fself of %s failed", rel); }
+            else { rename(tmp, to); write_log(g_log_path, "FSELF of %s failed", rel); }
         }
     }
 }
@@ -282,38 +282,53 @@ static void on_line(run_t *r, char *l)
 {
     int a, b;
     char *p;
-    if (strncmp(l, "PROBE ", 6)) return;
-    l += 6;
-    if (!strncmp(l, "BAD  ", 5)) write_log(g_log_path, "GPU decrypt: decrypted, not verified: %s", l + 5);
-    else write_log(g_log_path, "GPU decrypt: %s", l);
+    if (!strncmp(l, "> ", 2)) l += 2;
+#ifndef DEC_QUIET
+    else if (!strncmp(l, "PROBE ", 6)) write_log(g_log_path, "%s", l += 6);
+#endif
+    else return;
     if ((p = strstr(l, "executables of ")) && !strncmp(l, "STEP A", 6)) {
         r->right_game = !strcmp(p + 15, r->app_dir);
+        write_log(g_log_path, "Preparing to decrypt...");
     } else if (sscanf(l, "%d files, %d MB", &a, &b) == 2) {
         r->res->files = a;
+        write_log(g_log_path, "%d executables to decrypt", a);
     } else if (sscanf(l, "load %d of %d:", &a, &b) == 2) {
-        r->step("Loading the executables - keep the game open", a - 1, b);
+        r->step("Preparing to decrypt - keep the game open", a - 1, b);
     } else if (strstr(l, "CLOSE THE GAME NOW")) {
         char why[128] = "";
+        write_log(g_log_path, "Closing game...");
         sleep(3);   /* the helper is only just done loading */
         if (app_running_id() > 0 && app_close_running(why, sizeof(why)) == 0) {
             /* the helper goes on when the game is gone, whoever closed it */
             r->step("Closing the game - if it stays open, close it yourself", 0, 0);
             printf_notification("Closing the game.\nStill open in 30 seconds? Close it yourself.\nThen stay on the home screen.");
         } else {
-            write_log(g_log_path, "GPU decrypt: the game could not be closed: %s", why[0] ? why : "not reported as running");
+            write_log(g_log_path, "The game could not be closed: %s", why[0] ? why : "not reported as running");
             r->step("CLOSE THE GAME NOW (PS button, Options, Close Game)", 0, 0);
             printf_notification("Close the game now.\nPS button, Options, Close Game.\nThen stay on the home screen.");
         }
     } else if (!strncmp(l, "game closed", 11)) {
-        r->step("Game closed - stay on the home screen", 0, 0);
+        write_log(g_log_path, "Game closed. Please be patient and don't touch anything for 20 seconds");
+        r->step("Game closed - don't touch anything, please wait 20 seconds", 0, 0);
+        printf_notification("Game closed.\nDon't touch anything.\nPlease wait 20 seconds...");
     } else if (!strncmp(l, "STEP C", 6)) {
+        write_log(g_log_path, "Decrypting...");
         r->step("Decrypting - stay on the home screen", 0, r->res->files);
     } else if (!strncmp(l, "GOOD ", 5) || !strncmp(l, "BAD  ", 5)) {
+        const char *name = strchr(l + 5, '/'), *end = strrchr(l, ',');
+        for (const char *c = end; c && c > l && *--c != ','; ) end = c - 1;     /* the comma before the size */
+        name = name ? name + 1 : l + 5;
+        write_log(g_log_path, "%s: %.*s%s", l[0] == 'G' ? "Good" : "Not verified",
+                  end > name ? (int)(end - name) : (int)strlen(name), name, strstr(l, "NOT SAVED") ? " (could not be saved)" : "");
         /* placed when the helper is gone: no drive is written while the GPU works */
         if (r->done_count < 128 && (r->done[r->done_count] = strdup(l))) r->done_count++;
         r->step("Decrypting - stay on the home screen", r->done_count, r->res->files);
     } else if (!strncmp(l, "STOP", 4)) {
         snprintf(r->err, r->err_size, "%s", l + 4 + (l[4] == ' '));
+        write_log(g_log_path, "Decryption stopped: %s", r->err);
+    } else if (!strncmp(l, "CLEANUP", 7)) {
+        write_log(g_log_path, "Cleaning up failed: restart the PS5 before the next dump");
     } else if (!strncmp(l, "END ", 4)) {
         r->ended = 1;
     }
@@ -331,19 +346,19 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
 
     if (gpudec_used()) snprintf(err, err_size, "restart the PS5 first");
     else {
-        step("Preparing decryption - keep the game open", 0, 0);
+        step("Preparing to decrypt - keep the game open", 0, 0);
         drop_stale_copies();
         int s = start_helper(err, err_size);
         if (s >= 0) {
             g_runs++;
-            write_log(g_log_path, "GPU decrypt: run %d since the console was started", g_runs);
+            write_log(g_log_path, "Decryption %d since the console was started", g_runs);
             mark(1);
             for (;;) {
                 struct pollfd pf = { .fd = s, .events = POLLIN };
                 char c[512];
                 int rc = poll(&pf, 1, QUIET_MAX * 1000);
                 if (rc < 0 && errno == EINTR) continue;
-                if (rc <= 0) { snprintf(err, err_size, "the helper went silent"); break; }
+                if (rc <= 0) { snprintf(err, err_size, "no answer"); break; }
                 ssize_t n = read(s, c, sizeof(c));
                 if (n <= 0) break;
                 for (ssize_t i = 0; i < n; i++) {
@@ -360,7 +375,7 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
         }
     }
     if (r.ended && !r.right_game) snprintf(err, err_size, "another game was running, not %s", app_dir);
-    if (!r.ended && !err[0]) snprintf(err, err_size, "the helper ended early");
+    if (!r.ended && !err[0]) snprintf(err, err_size, "it ended early");
     /* the update last: in one folder with the game its files are the ones that count */
     for (int half = 0; half < 2; half++)
         for (int i = 0; i < r.done_count; i++) {
@@ -377,6 +392,6 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
     }
     prune(GPUDEC_WORK "/encrypted");
     res->encrypted = count_selfs(res->files, step);
-    write_log(g_log_path, "GPU decrypt: %d files were encrypted when copied, %d still are", selflist_count(), res->encrypted);
+    write_log(g_log_path, "%d files were encrypted when copied, %d still are", selflist_count(), res->encrypted);
     return r.ended && r.right_game ? 0 : -1;
 }

@@ -140,14 +140,16 @@ static void blocks_ni(uint32_t state[8], const uint8_t *p, size_t n)
 static int have_ni(void)
 {
 	static int known = -1;
-	if (known < 0) {
+	int k = __atomic_load_n(&known, __ATOMIC_RELAXED);	/* several threads hash at once */
+	if (k < 0) {
 		unsigned a, b, c, d, b7 = 0;
 		int ok = __get_cpuid(1, &a, &b, &c, &d) && (c & (1u << 19)) && (c & (1u << 9));
 		if (ok && __get_cpuid_count(7, 0, &a, &b7, &c, &d)) ok = (b7 >> 29) & 1;
 		else ok = 0;
-		known = ok;
+		k = ok;
+		__atomic_store_n(&known, k, __ATOMIC_RELAXED);
 	}
-	return known;
+	return k;
 }
 #endif
 

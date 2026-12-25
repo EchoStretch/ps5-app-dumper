@@ -33,8 +33,19 @@ static uint64_t g_mask[CHUNKS_MAX];     /* languages of a chunk, the first one i
 static int      g_active, g_count;
 static uint64_t g_bytes, g_langs;       /* languages whose folders are left out */
 static char     g_game[1024];
+static char   **g_files;                /* single files that are left out, below g_game */
+static int      g_file_count;
 
-void     playgo_skip_reset(void) { g_active = g_count = 0; g_bytes = g_langs = 0; memset(g_missing, 0, sizeof(g_missing)); }
+void playgo_skip_reset(void)
+{
+    g_active = g_count = 0;
+    g_bytes = g_langs = 0;
+    memset(g_missing, 0, sizeof(g_missing));
+    for (int i = 0; i < g_file_count; i++) free(g_files[i]);
+    free(g_files);
+    g_files = NULL;
+    g_file_count = 0;
+}
 uint64_t playgo_skip_bytes(void) { return g_bytes; }
 int      playgo_skip_count(void) { return g_count; }
 
@@ -159,6 +170,126 @@ static void count_names(const char *dir, found_t *t, int lang, int depth)
     if (d) closedir(d);
 }
 
+/* Files named after a language, like "lang_de_voice.archive": the ones that
+   differ only in the language are one kind. */
+#define KINDS_MAX 12
+#define NAMED_MAX 4096
+
+typedef struct { char *path; uint64_t size, langs; int kind, owner; } named_t;
+typedef struct {
+    named_t *f;
+    char    *kind[KINDS_MAX];
+    int      count, kinds, too_many;
+    size_t   base;
+} named_list_t;
+
+/* The languages a part of a file name can stand for. Without a country it may
+   be either of two. */
+static uint64_t languages_of(const char *name, size_t n)
+{
+    static const uint8_t twins[][2] = { {2, 22}, {3, 20}, {7, 17}, {1, 18} };
+    if (n == 2 && !strncasecmp(name, "zh", 2)) return 3ULL << (63 - 11);
+    const int l = language_of(name, n);
+    if (l < 0) return 0;
+    uint64_t langs = 1ULL << (63 - l);
+    for (size_t i = 0; n == 2 && i < sizeof(twins) / sizeof(*twins); i++)
+        if (l == twins[i][0]) langs |= 1ULL << (63 - twins[i][1]);
+    return langs;
+}
+
+static void find_named(const char *dir, named_list_t *t, uint64_t wanted, int depth)
+{
+    DIR *d = depth < 24 ? opendir(dir) : NULL;
+    struct dirent *e;
+    while (d && !t->too_many && (e = readdir(d))) {
+        char p[1024], kind[1100];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        const int len = snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+        if (len >= (int)sizeof(p)) continue;
+        uint64_t langs = 0;
+        size_t at = 0, n = 0;
+        for (const char *c = e->d_name; *c && chunk_of(p) < 0; ) {
+            const size_t part = strcspn(c, "_. ");
+            const uint64_t l = languages_of(c, part);
+            if (l) { langs = l; at = (size_t)(c - e->d_name); n = part; }
+            c += part + (c[part] != '\0');
+        }
+        if (e->d_type != DT_DIR && !(langs & wanted)) continue;
+        if (stat(p, &st)) continue;
+        if (S_ISDIR(st.st_mode)) { find_named(p, t, wanted, depth + 1); continue; }
+        if (!(langs & wanted)) continue;
+
+        const size_t name = (size_t)len - strlen(e->d_name);
+        snprintf(kind, sizeof(kind), "%.*s*%s", (int)(name + at), p, p + name + at + n);
+        int k = 0;
+        while (k < t->kinds && strcmp(t->kind[k], kind)) k++;
+        if ((k == t->kinds && k == KINDS_MAX) || t->count == NAMED_MAX) { t->too_many = 1; break; }
+        if (k == t->kinds && !(t->kind[t->kinds++] = strdup(kind))) { t->kinds--; t->too_many = 1; break; }
+        named_t *f = &t->f[t->count];
+        *f = (named_t){ .path = strdup(p + t->base), .size = (uint64_t)st.st_size, .langs = langs, .kind = k };
+        if (!f->path) { t->too_many = 1; break; }
+        t->count++;
+    }
+    if (d) closedir(d);
+}
+
+/* Which kinds belong to the missing chunks: the one choice that gives every
+   one of them as many files as it has, of a size that can be. With none or
+   more than one such choice nothing is known. */
+static int named_rule(const char *game, int chunks, const int *has, const uint64_t *stored,
+                      const int *names, const uint64_t *bytes)
+{
+    named_list_t t = { .base = strlen(game) + 1 };
+    uint64_t wanted = 0;
+    int choice = 0, choices = 0;
+    for (int i = 0; i < chunks; i++) if (g_missing[i] && names[i] < has[i]) wanted |= g_mask[i];
+    if (!wanted || !(t.f = calloc(NAMED_MAX, sizeof(*t.f)))) return 0;
+    find_named(game, &t, wanted, 0);
+
+    for (int k = 0; k < t.count; k++) {
+        int owners = 0;
+        t.f[k].owner = -1;
+        for (int i = 0; i < chunks; i++) {
+            if (!has[i] || !(g_mask[i] & t.f[k].langs)) continue;
+            if (g_missing[i]) { t.f[k].owner = i; owners++; }
+            else if (!(g_mask[i] & (g_mask[i] - 1))) owners++;      /* here, and of this language alone */
+        }
+        if (owners > 1 && t.f[k].owner >= 0) t.f[k].owner = -2;
+    }
+    int *n = malloc(CHUNKS_MAX * sizeof(*n));
+    uint64_t *size = malloc(CHUNKS_MAX * sizeof(*size));
+    for (int c = 1; n && size && !t.too_many && c < 1 << t.kinds; c++) {
+        int ok = 1, used = 0;
+        memcpy(n, names, CHUNKS_MAX * sizeof(*n));
+        memcpy(size, bytes, CHUNKS_MAX * sizeof(*size));
+        for (int k = 0; k < t.count; k++) {
+            if (!(c >> t.f[k].kind & 1) || t.f[k].owner == -1) continue;
+            if (t.f[k].owner == -2) { ok = 0; break; }
+            n[t.f[k].owner]++;
+            size[t.f[k].owner] += t.f[k].size;
+            used |= 1 << t.f[k].kind;
+        }
+        for (int i = 0; ok && i < chunks; i++)
+            if (g_missing[i] && (n[i] != has[i] || (has[i] && stored[i] > size[i] + size[i] / 64 + (4 << 20)))) ok = 0;
+        if (ok && used == c) { choice = c; choices++; }
+    }
+    free(n);
+    free(size);
+
+    int known = choices == 1 && (g_files = calloc((size_t)t.count, sizeof(*g_files)));
+    for (int k = 0; k < t.count; k++) {
+        if (known && (choice >> t.f[k].kind & 1) && t.f[k].owner >= 0) {
+            g_files[g_file_count++] = t.f[k].path;
+            g_count++;
+            g_bytes += t.f[k].size;
+        } else free(t.f[k].path);
+    }
+    for (int k = 0; k < t.kinds; k++) free(t.kind[k]);
+    free(t.f);
+    return known;
+}
+
 int playgo_skip_load(const char *title_id, const char *sce_sys, const char *game)
 {
     size_t cs = 0, fs = 0;
@@ -196,6 +327,12 @@ int playgo_skip_load(const char *title_id, const char *sce_sys, const char *game
            in the package (compressed there). A chunk that is here may hold more
            than its name says: movies, or the "optional" paks of others. */
         count_names(game, t, -1, 0);
+        const int      by_name = g_count;
+        const uint64_t by_name_bytes = g_bytes;
+        int      *names = malloc(sizeof(t->names));
+        uint64_t *bytes = malloc(sizeof(t->bytes));
+        if (names) memcpy(names, t->names, sizeof(t->names));
+        if (bytes) memcpy(bytes, t->bytes, sizeof(t->bytes));
         /* What a missing chunk lacks then may be the folders of its languages
            - when no other missing chunk could want the same folder. */
         int short_of[CHUNKS_MAX];
@@ -216,7 +353,17 @@ int playgo_skip_load(const char *title_id, const char *sce_sys, const char *game
             if (t->names[i] > has[i] || (g_missing[i] && t->names[i] != has[i])) known = 0;
             if (g_missing[i] && has[i] && stored[i] > t->bytes[i] + t->bytes[i] / 64 + (4 << 20)) known = 0;
         }
-        if (g_missing[0] || g_count != lost) known = 0;
+        if (g_count != lost) known = 0;
+        if (!known && names && bytes) {     /* or single files are named after the languages */
+            g_count = by_name;
+            g_bytes = by_name_bytes;
+            g_langs = 0;
+            known = named_rule(game, chunks, has, stored, names, bytes) && g_count == lost;
+            for (int i = 0; i < CHUNKS_MAX; i++) if (names[i] > has[i]) known = 0;
+        }
+        if (g_missing[0]) known = 0;
+        free(names);
+        free(bytes);
     }
     free(f);
     free(has);
@@ -237,6 +384,7 @@ int playgo_skip(const char *path)
     if (!g_active || strncmp(path, g_game, base)) return 0;
     const int c = chunk_of(path);
     if (c >= 0) return g_missing[c];
+    for (int i = 0; i < g_file_count; i++) if (!strcmp(g_files[i], path + base)) return 1;
     int lang = -1;
     for (const char *p = path + base, *end; g_langs && (end = strchr(p, '/')); p = end + 1) {
         const int l = language_of(p, (size_t)(end - p));

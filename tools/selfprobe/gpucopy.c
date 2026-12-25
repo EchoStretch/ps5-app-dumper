@@ -40,7 +40,11 @@ static void say(const char *fmt, ...) {
 /* The driver calls can block for good; leave rather than hang with them. */
 static void stalled(int sig) {
     (void)sig;
+#ifdef DEC_QUIET
+    static const char m[] = "> STOP no answer. Restart the PS5.\n";
+#else
     static const char m[] = "PROBE STOP the call above did not return. Restart the PS5.\n";
+#endif
     write(STDOUT_FILENO, m, sizeof(m) - 1);
     _exit(3);
 }
