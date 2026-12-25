@@ -7,6 +7,9 @@
 FOLDER is a dump, or a folder that holds dumps. The list of a dump is
 "<dump>.sha256" next to its folder; copy it along with the dump.
 
+Executables that are still encrypted are a problem, also when they match the
+list: a backup with them does not run. Fake-signed ones are fine.
+
 A dump without a list only gets a quick check: empty or still encrypted files,
 and executables that are cut short. --make takes the files as they are now, so
 it can only show what goes wrong after that, in a copy for example.
@@ -17,6 +20,16 @@ SELF = (b"\x4f\x15\x3d\x1d", b"\x54\x14\xf5\xee")
 NAME = re.compile(r"^(PPSA|CUSA)\d{5}(-(app|patch)0)?(_.*)?$|^[A-Z]{2}\d{4}-(PPSA|CUSA)\d{5}_", re.I)
 HEAD = "# ps5-app-dumper SHA-256 list 1"
 BLOCK = 4 << 20
+
+
+def kind(head):
+    """"" for a plain file, "fake" for a fake-signed one, "locked" if encrypted."""
+    if head[:4] not in SELF:
+        return ""
+    count = struct.unpack_from("<H", head, 24)[0] if len(head) >= 32 else 0
+    if not count or 32 + 32 * count > len(head):
+        return "locked"
+    return "locked" if any(head[32 + 32 * i] & 2 for i in range(count)) else "fake"
 
 
 def native(path):
@@ -101,21 +114,22 @@ class Progress:
 
 
 def digest(path, progress=None):
-    """(sha256, first bytes) of a file."""
-    h, first = hashlib.sha256(), b""
+    """(sha256, kind) of a file."""
+    h, first = hashlib.sha256(), None
     with open(path, "rb", buffering=0) as f:
         while True:
             block = f.read(BLOCK)
             if not block:
-                return h.hexdigest(), first
-            first = first or block[:4]
+                return h.hexdigest(), first or ""
+            if first is None:
+                first = kind(block)
             h.update(block)
             if progress:
                 progress.add(len(block))
 
 
 def digest_all(root, files, jobs):
-    """{path: (sha256, first bytes) or an OSError}, with progress shown."""
+    """{path: (sha256, kind) or an OSError}, with progress shown."""
     out, progress = {}, Progress(len(files), sum(files.values()))
     def one(rel):
         try:
@@ -168,8 +182,8 @@ def quick(root, files, jobs):
         rel, size = item
         try:
             with open(join(root, rel), "rb", buffering=0) as f:
-                first = f.read(4)
-            return rel, first, first == b"\x7fELF" and cut_short(join(root, rel), size)
+                first = f.read(4096)
+            return rel, first, first[:4] == b"\x7fELF" and cut_short(join(root, rel), size)
         except OSError as e:
             return rel, e, False
     with cf.ThreadPoolExecutor(jobs * 4) as pool:
@@ -177,7 +191,7 @@ def quick(root, files, jobs):
             for rel, first, cut in pool.map(one, sorted(files.items())):
                 if isinstance(first, OSError):
                     unread.append("%s (%s)" % (rel, first.strerror))
-                elif first in SELF:
+                elif kind(first) == "locked":
                     locked.append(rel)
                 elif cut:
                     short.append(rel)
@@ -187,7 +201,7 @@ def quick(root, files, jobs):
             raise
     progress.done()
     show("EMPTY (some games do have empty files)", empty)
-    show("STILL ENCRYPTED, or fake-signed", locked)
+    show("STILL ENCRYPTED, dump this game again", locked)
     show("CUT SHORT", short)
     show("CANNOT BE READ", unread)
     print("  No checksum list: only a quick check was possible, damage inside a file would not show.")
@@ -211,25 +225,25 @@ def check(root, jobs):
         if isinstance(result, OSError):
             unread.append("%s (%s)" % (rel, result.strerror))
             continue
-        if result[1] in SELF:
+        if result[1] == "locked":
             locked.append(rel)
         if result[0] != sums[rel]:
             plain = "decrypted/" + rel      # what the dumper's FSELF conversion keeps
-            if result[1] in SELF and plain in files and digest(join(root, plain))[0] == sums[rel]:
+            if result[1] == "fake" and plain in files and digest(join(root, plain))[0] == sums[rel]:
                 signed.append(rel)
             else:
                 differ.append(rel)
     missing = [r for r in sums if r not in files]
+    show("STILL ENCRYPTED, dump this game again", locked)
     show("DIFFERENT", differ)
     show("MISSING", missing)
     show("CANNOT BE READ", unread)
     show("THE DUMPER COULD NOT COPY", failed)
     show("Note, never installed on the PS5 and left out", absent)
     show("Note, fake-signed later and fine underneath", signed)
-    show("Note, still encrypted or fake-signed", set(locked) - set(signed))
     show("Note, not in the list and not checked",
          [r for r in files if r not in sums and r not in failed and not r.startswith("decrypted/")])
-    return not (differ or missing or unread or failed)
+    return not (locked or differ or missing or unread or failed)
 
 
 def make(root, jobs):

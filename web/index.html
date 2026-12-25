@@ -2020,7 +2020,8 @@ function renderJob(job){
 
     var kind = job.state === "done" ? "ok" : job.state === "aborted" ? "warn" : "bad";
     var head = job.state === "done" ? "Dump complete"
-             : job.state === "aborted" ? "Stopped" : "Dump failed";
+             : job.state === "aborted" ? "Stopped"
+             : /^INCOMPLETE/.test(job.message || "") ? "Dump INCOMPLETE" : "Dump failed";
     var took = job.finished && job.started ? " · " + clock(job.finished - job.started) : "";
     verdict.className = "verdict " + kind;
     verdict.innerHTML = "<div><b>" + head + took + "</b>" + esc(job.message || "") + "</div>";
@@ -2363,7 +2364,8 @@ function dumpTags(d){
   return (d.titleId.indexOf("CUSA") === 0 ? '<span class="tag ps4">PS4</span>' : '<span class="tag ps5">PS5</span>') +
     (/-patch0$/.test(d.folder) ? '<span class="tag pkg" title="The update of this game - its base game is a folder of its own, ending in -app0">PATCH</span>' : "") +
     (/-ac$/.test(d.folder) ? '<span class="tag pkg" title="Additional content of this game, dumped from its own package mount">DLC</span>' : "") +
-    (d.state && d.state !== "done" ? '<span class="tag cut" title="This dump was not finished">UNFINISHED</span>' : "") +
+    (d.state && d.state !== "done" ? '<span class="tag cut" title="This dump was not finished, or parts of it are missing or still encrypted">' +
+      (d.state === "incomplete" ? "INCOMPLETE" : "UNFINISHED") + '</span>' : "") +
     (d.fself === 1 ? '<span class="tag pkg" title="The executables are FSELF files">FSELF</span>' : "") +
     (d.inUse ? mountTag(dumpPath(d)) : "");
 }
@@ -2620,6 +2622,8 @@ whb.app = {
   views: { "#settings": "view-settings", "#dumps": "view-dumps" }, settingsView: "view-settings",
   onView: function(page){ if(page === "view-dumps") loadDumps(); },
   onOnline: function(){ loadDevices(); loadLibrary(); },
+  /* the kit takes "INCOMPLETE" for "complete" and shows it green */
+  onLog: function(el, line){ if(/incomplete|still encrypted|^not verified/i.test(line)) el.className = /^not verified/i.test(line) ? "a" : "e"; },
   onStatus: onStatus,
   onConfig: applyConfig
 };

@@ -96,6 +96,18 @@ static void mark(int failed)
     if ((f = fopen(USED_FILE, "w"))) { fprintf(f, "%ld %d %d\n", boot_time(), g_runs, failed); fclose(f); }
 }
 
+/* A fake-signed file has the same magic, but none of its segments is encrypted.
+   A header that cannot be followed counts as encrypted. */
+static int still_encrypted(const unsigned char *h, size_t n)
+{
+    if (!is_self_magic(h, n)) return 0;
+    size_t segs = n >= 32 ? (size_t)(h[24] | h[25] << 8) : 0;
+    if (!segs || 32 + segs * 32 > n) return 1;
+    for (size_t i = 0; i < segs; i++)
+        if (h[32 + i * 32] & 2) return 1;
+    return 0;
+}
+
 /* Any name and any place counts, DLC included: tools that decrypt on access go
    by the content. Only what was encrypted when written is opened again. */
 static int count_selfs(int expected, gpudec_step_t step)
@@ -108,14 +120,14 @@ static int count_selfs(int expected, gpudec_step_t step)
     for (int i = 0; i < selflist_count(); i++) {
         const char *p = selflist_at(i);
         step("Checking the dump", i, selflist_count());
-        unsigned char m[4] = {0};
+        unsigned char m[4096] = {0};
         int f = open(p, O_RDONLY);
         ssize_t got = f < 0 ? -1 : read(f, m, sizeof(m));
         int err = errno;
         if (f >= 0) close(f);
-        if (got != (ssize_t)sizeof(m)) write_log(g_log_path, "Could not check %s, errno %d", p, got < 0 ? err : 0);
+        if (got < 4) write_log(g_log_path, "Could not check %s, errno %d", p, got < 0 ? err : 0);
         /* one that cannot be read back is not known to be decrypted */
-        if (got == (ssize_t)sizeof(m) && !is_self_magic(m, sizeof(m))) continue;
+        if (got >= 4 && !still_encrypted(m, (size_t)got)) continue;
         n++;
         write_log(g_log_path, "Still encrypted: %s", p);
     }

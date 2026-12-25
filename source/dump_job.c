@@ -326,6 +326,7 @@ static void *worker(void *arg)
 
     /* Last of all, as the game gets closed for it. */
     char note[240] = "";
+    int undone = 0;     /* executables that are still encrypted or were damaged on the way */
     if (copy_stalled) rc = -1;
     if (gpudec && rc == 0 && !abort_requested()) {
         gpudec_result_t dec;
@@ -350,9 +351,12 @@ static void *worker(void *arg)
                   dec.good, dec.files, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
         if (dec.misplaced)
             write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
-        if (dec.encrypted && !req->cfg.enable_elf2fself)
+        undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;    /* one file can be both */
+        if (dec.encrypted)
+            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, dump this game again", dec.encrypted);
+        if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
-        printf_notification("Dump finished, %d of %d executables decrypted.%s",
+        printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
                             dec.good + dec.unverified, dec.files, gpudec_used() ? "\nRestart the PS5 now." : "");
     }
 
@@ -381,11 +385,14 @@ static void *worker(void *arg)
         info.state = "failed";
         finish(JOB_FAILED, "Dump failed with code %d", rc);
     } else {
-        info.state = "done";
+        /* anything but "done" shows as unfinished and is dumped again by the queue */
+        info.state = copy_failed_count || undone ? "incomplete" : "done";
         if (copy_failed_count) {
             write_log(g_log_path, "INCOMPLETE: %d files could not be copied, see \"Copy FAILED\" above", copy_failed_count);
             printf_notification("Dump INCOMPLETE:\n%d files could not be copied, see the log.", copy_failed_count);
-            finish(JOB_DONE, "INCOMPLETE, %d files could not be copied: %s%s", copy_failed_count, req->dest, note);
+            finish(JOB_FAILED, "INCOMPLETE, %d files could not be copied: %s%s", copy_failed_count, req->dest, note);
+        } else if (undone) {
+            finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, dump this game again: %s%s", undone, req->dest, note);
         } else
             finish(JOB_DONE, "Dump complete: %s%s", req->dest, note);
     }
