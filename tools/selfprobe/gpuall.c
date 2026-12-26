@@ -264,6 +264,14 @@ static int known_good(const file_t *f, const uint8_t *got) {
     static const uint8_t elf[32] = {
         0xdc, 0xc9, 0x69, 0x9c, 0xdb, 0x03, 0x68, 0xff, 0xc9, 0x26, 0x23, 0xc1, 0xcc, 0xb8, 0xba, 0x23,
         0x27, 0xe7, 0x5d, 0x9b, 0xd6, 0x76, 0xd1, 0x76, 0xc7, 0x47, 0x0e, 0x94, 0xaa, 0x17, 0x26, 0x1a};
+    /* The PS4 one matches its header in some games and not in others (FINAL
+       FANTASY X/X-2), with the same result. As that was verified, it is enough. */
+    static const uint8_t ps4[32] = {
+        0x1f, 0x71, 0x90, 0x5f, 0x68, 0x46, 0x0f, 0xea, 0xc9, 0xca, 0x27, 0x33, 0xe3, 0xb0, 0x4f, 0x92,
+        0xce, 0x8a, 0x99, 0xdd, 0x53, 0xd5, 0x72, 0xeb, 0x07, 0x4b, 0xf8, 0xf7, 0x1a, 0x43, 0x4c, 0x6a};
+    static const char name[] = "/sce_sys/about/right.sprx";
+    const size_t n = strlen(f->rel), m = sizeof(name) - 1;
+    if (n > m && !strcmp(f->rel + n - m, name) && !memcmp(got, ps4, 32)) return 1;
     return !memcmp(f->digest, header, 32) && !memcmp(got, elf, 32);
 }
 
@@ -293,6 +301,14 @@ static int finish(file_t *f) {
     drop(f);
     sha256(elf, f->elf_size, got);
     good = !memcmp(got, f->digest, 32) || known_good(f, got);
+    if (!good) {        /* what known_good() would need to know this file */
+        char want[65], have[65];
+        for (int i = 0; i < 32; i++) {
+            snprintf(want + 2 * i, 3, "%02x", f->digest[i]);
+            snprintf(have + 2 * i, 3, "%02x", got[i]);
+        }
+        TELL("NOTE hashes of %s: header %s, decrypted %s", f->rel, want, have);
+    }
     snprintf(path, sizeof(path), ROOT "/%s%s", f->rel, good ? "" : ".unverified");
     make_dirs(path);
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644), saved = fd >= 0;
