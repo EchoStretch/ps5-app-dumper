@@ -225,11 +225,29 @@ static int self_digest(int fd, uint8_t digest[32])
     return pread(fd, digest, 32, at + 0x20) == 32 ? 0 : -1;
 }
 
+/* Whether the decrypted file that starts with a[n] was made from this SELF and
+   lacks what its SHA-256 covers: it has the same headers, and is cut off. */
+static int same_but_cut(int self, const uint8_t *a, size_t n, uint64_t size)
+{
+    uint8_t h[32], b[4096];
+    uint64_t shoff;
+    uint16_t shentsize, phnum, shnum;
+    if (n < 64) return 0;
+    memcpy(&shoff, a + 40, 8);
+    memcpy(&phnum, a + 56, 2);
+    memcpy(&shentsize, a + 58, 2);
+    memcpy(&shnum, a + 60, 2);
+    size_t len = 64 + (size_t)phnum * 56;
+    if (len > n || len > sizeof(b) || !gpudec_cut_off(shoff, shnum, shentsize, size)) return 0;
+    if (pread(self, h, sizeof(h), 0) != sizeof(h)) return 0;
+    return pread(self, b, len, 32 + (off_t)(h[24] | h[25] << 8) * 32) == (ssize_t)len && !memcmp(a, b, len);
+}
+
 typedef struct {
     const char *mount[2];       /* where a file of this dump folder comes from, the first that has it */
     gpudec_step_t step;
     FILE *list;
-    int todo, good, differ;
+    int todo, good, uncheckable, differ;
     char *err;
     size_t err_size;
 } resume_t;
@@ -245,6 +263,7 @@ static int resume_file(resume_t *r, const char *path, const char *rel)
     uint8_t want[32], got[32];
     int rc = -1, redo = 0, src = -1, fd = open(path, O_RDONLY);
     ssize_t n = fd < 0 ? -1 : pread(fd, a, sizeof(a), 0);
+    const size_t head = n < 0 ? 0 : (size_t)n;
     if (n < 0) { snprintf(r->err, r->err_size, "%s cannot be read, errno %d", rel, errno); goto out; }
 
     int locked = still_encrypted(a, (size_t)n);
@@ -276,7 +295,9 @@ static int resume_file(resume_t *r, const char *path, const char *rel)
         if (n < 0) { snprintf(r->err, r->err_size, "%s cannot be read, errno %d", rel, errno); goto out; }
         sha256_final(&c, got);
         redo = memcmp(want, got, 32) != 0;
-        if (redo) { r->differ++; write_log(g_log_path, "Does not match the game, decrypting it again: %s", rel); }
+        /* decrypting it again would only give the same */
+        if (redo && same_but_cut(src, a, head, (uint64_t)at)) { redo = 0; r->uncheckable++; }
+        else if (redo) { r->differ++; write_log(g_log_path, "Does not match the game, decrypting it again: %s", rel); }
         else r->good++;
     }
     if (redo) {
@@ -338,7 +359,7 @@ int gpudec_resume(const char *app_dir, const char *dump, const char *patch_dir, 
         rc = resume_walk(&r, patch_dump, patch_dump);
     }
     /* a few can differ for good, most of them only in another version */
-    if (rc == 0 && r.differ > 2 && r.differ > r.good) {
+    if (rc == 0 && r.differ > 2 && r.differ > r.good + r.uncheckable) {
         snprintf(err, err_size, "the game is another version than the dump");
         rc = -1;
     }
@@ -349,7 +370,7 @@ int gpudec_resume(const char *app_dir, const char *dump, const char *patch_dir, 
     }
     if (rc || !r.todo) unlink(GPUDEC_ONLY);
     else g_listed = 1;
-    write_log(g_log_path, "Resume: %d executables are fine, %d to decrypt", r.good, r.todo);
+    write_log(g_log_path, "Resume: %d executables are fine, %d cannot be checked, %d to decrypt", r.good, r.uncheckable, r.todo);
     return rc ? -1 : r.todo;
 }
 
@@ -388,7 +409,7 @@ typedef struct {
     int done_count, done_room;
 } run_t;
 
-/* "GOOD prx/a.prx, 1234 bytes, saved" or "BAD  ..." */
+/* "GOOD prx/a.prx, 1234 bytes, saved", "PART ..." (cannot be checked) or "BAD  ..." */
 static void on_file(run_t *r, char *l, int half)
 {
     const char *mount = r->half[half].mount, *dump = r->half[half].dump;
@@ -419,7 +440,10 @@ static void on_file(run_t *r, char *l, int half)
         return;
     }
     if (good) r->res->good++;
-    else {
+    else if (l[0] == 'P') {
+        r->res->uncheckable++;
+        write_log(g_log_path, "Decrypted, but it cannot be checked: %s. The original had debug data that the game does not include and the console does not need", rel);
+    } else {
         r->res->unverified++;
         write_log(g_log_path, "Not verified, its SHA-256 does not match: %s", rel);
     }
@@ -469,11 +493,11 @@ static void on_line(run_t *r, char *l)
     } else if (!strncmp(l, "STEP C", 6)) {
         write_log(g_log_path, "Decrypting...");
         r->step("Decrypting - stay on the home screen", 0, r->res->files);
-    } else if (!strncmp(l, "GOOD ", 5) || !strncmp(l, "BAD  ", 5)) {
+    } else if (!strncmp(l, "GOOD ", 5) || !strncmp(l, "PART ", 5) || !strncmp(l, "BAD  ", 5)) {
         const char *name = strchr(l + 5, '/'), *end = strrchr(l, ',');
         for (const char *c = end; c && c > l && *--c != ','; ) end = c - 1;     /* the comma before the size */
         name = name ? name + 1 : l + 5;
-        write_log(g_log_path, "%s: %.*s%s", l[0] == 'G' ? "Good" : "Not verified",
+        write_log(g_log_path, "%s: %.*s%s", l[0] == 'G' ? "Good" : l[0] == 'P' ? "Decrypted, cannot be checked" : "Not verified",
                   end > name ? (int)(end - name) : (int)strlen(name), name, strstr(l, "NOT SAVED") ? " (could not be saved)" : "");
         /* placed when the helper is gone: no drive is written while the GPU works */
         if (r->done_count == r->done_room) {

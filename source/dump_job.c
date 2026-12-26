@@ -241,8 +241,8 @@ static void worker_resume(job_request_t *req)
     int bad = todo ? gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, fself, set_step, &dec, why, sizeof(why)) : 0;
     int undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;
     const char *restart = gpudec_used() ? ". Restart the PS5" : "";
-    write_log(g_log_path, "Resume: %d of %d good, %d not verified, %d encrypted files left in the dump%s%s",
-              dec.good, todo, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
+    write_log(g_log_path, "Resume: %d of %d good, %d cannot be checked, %d not verified, %d encrypted files left in the dump%s%s",
+              dec.good, todo, dec.uncheckable, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
 
     if (sums_write(req->dest, set_step) < 0) {
         write_log(g_log_path, "Checksums: the list of this dump could not be brought up to date");
@@ -258,11 +258,11 @@ static void worker_resume(job_request_t *req)
         finish(JOB_FAILED, "INCOMPLETE, everything is decrypted but the checksum list could not be written: %s%s", req->dest, restart);
     else if (undone)
         finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s - %d of %d decrypted%s%s%s%s",
-               undone, req->dest, dec.good + dec.unverified, todo, bad ? " (" : "", bad ? why : "", bad ? ")" : "", restart);
+               undone, req->dest, gpudec_placed(&dec), todo, bad ? " (" : "", bad ? why : "", bad ? ")" : "", restart);
     else
-        finish(JOB_DONE, "Dump complete: %s - %d more executables decrypted%s", req->dest, dec.good + dec.unverified, restart);
+        finish(JOB_DONE, "Dump complete: %s - %d more executables decrypted%s", req->dest, gpudec_placed(&dec), restart);
     printf_notification("Dump %s, %d of %d missing executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
-                        dec.good + dec.unverified, todo, gpudec_used() ? "\nRestart the PS5 now." : "");
+                        gpudec_placed(&dec), todo, gpudec_used() ? "\nRestart the PS5 now." : "");
 }
 
 static void *worker(void *arg)
@@ -421,10 +421,10 @@ static void *worker(void *arg)
             write_log(g_log_path, "Backport is not done with this decryption method");
         int bad = gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, req->cfg.enable_elf2fself, set_step, &dec, why, sizeof(why));
         snprintf(note, sizeof(note), " - %d of %d executables decrypted%s%s%s%s",
-                 dec.good + dec.unverified, dec.files, bad ? " (" : "", bad ? why : "", bad ? ")" : "",
+                 gpudec_placed(&dec), dec.files, bad ? " (" : "", bad ? why : "", bad ? ")" : "",
                  gpudec_used() ? ". Restart the PS5" : "");
-        write_log(g_log_path, "Decryption: %d of %d good, %d not verified, %d encrypted files left in the dump%s%s",
-                  dec.good, dec.files, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
+        write_log(g_log_path, "Decryption: %d of %d good, %d cannot be checked, %d not verified, %d encrypted files left in the dump%s%s",
+                  dec.good, dec.files, dec.uncheckable, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
         if (dec.misplaced)
             write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
         undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;    /* one file can be both */
@@ -433,7 +433,7 @@ static void *worker(void *arg)
         if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
         printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
-                            dec.good + dec.unverified, dec.files, gpudec_used() ? "\nRestart the PS5 now." : "");
+                            gpudec_placed(&dec), dec.files, gpudec_used() ? "\nRestart the PS5 now." : "");
     }
 
     /* after everything that still changes a file */

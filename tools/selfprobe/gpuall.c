@@ -280,7 +280,7 @@ static int finish(file_t *f) {
     static uint8_t again[0x100000];
     uint8_t got[32];
     char path[1300];
-    int good = 0;
+    int good = 0, cut = 0;
     uint8_t *elf = mmap(NULL, f->elf_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (elf == MAP_FAILED) { TELL("NOTE skipped %s: no memory", f->rel); return 0; }
     if (open_copy(f)) { TELL("NOTE skipped %s: open: errno %d", f->rel, errno); goto out; }
@@ -301,6 +301,7 @@ static int finish(file_t *f) {
     drop(f);
     sha256(elf, f->elf_size, got);
     good = !memcmp(got, f->digest, 32) || known_good(f, got);
+    cut = !good && gpudec_cut_off(f->e.e_shoff, f->e.e_shnum, f->e.e_shentsize, f->elf_size);
     if (!good) {        /* what known_good() would need to know this file */
         char want[65], have[65];
         for (int i = 0; i < 32; i++) {
@@ -322,7 +323,7 @@ static int finish(file_t *f) {
         if (n <= 0 || memcmp(again, elf + o, n)) saved = 0; else o += n;
     }
     if (fd >= 0) close(fd);
-    TELL("%s %s, %lu bytes, %s", good ? "GOOD" : "BAD ", f->rel, (unsigned long)f->elf_size, saved ? "saved" : "NOT SAVED");
+    TELL("%s %s, %lu bytes, %s", good ? "GOOD" : cut ? "PART" : "BAD ", f->rel, (unsigned long)f->elf_size, saved ? "saved" : "NOT SAVED");
     if (!saved) good = 0;
 out:
     close_copy(f);

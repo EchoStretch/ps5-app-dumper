@@ -33,7 +33,7 @@ WHB_NO_SIM  := 1
 
 include $(WHB_ROOT)/webhb/webhb.mk
 
-build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/selfpager.c include/selfpager.h
+build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/selfpager.c include/selfpager.h include/gpudec.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Werror -Wno-unused-function $(DEC_FLAGS) -Iinclude $(WHB_INC) -o $@ tools/selfprobe/gpuall.c
 

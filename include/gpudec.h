@@ -18,6 +18,7 @@ along with this program; see the file COPYING. If not, see
 #define GPUDEC_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* Decryption for 14.10, where the CPU may not read a game's code. A program of
    its own (tools/selfprobe/gpuall.c, embedded here) is handed to elfldr: it
@@ -40,17 +41,30 @@ int gpudec_used(void);
 typedef struct {
     int files;      /* encrypted executables the game has      */
     int good;       /* placed, SHA-256 matches the SELF's own  */
-    int unverified; /* placed, SHA-256 differs                 */
+    int uncheckable; /* placed, but the SELF lacks a part the SHA-256 covers */
+    int unverified; /* placed, SHA-256 differs for no known reason */
     int misplaced;  /* wrong when read back from the dump      */
     int encrypted;  /* SELFs left anywhere in the dump         */
 } gpudec_result_t;
+
+static inline int gpudec_placed(const gpudec_result_t *r) { return r->good + r->uncheckable + r->unverified; }
+
+/* An original with debug data has its section table behind that, and the SELF
+   leaves both out: the header names a table that lies past the last stored
+   segment. The SHA-256 is that of the original, so it cannot match then, and
+   says nothing about what was decrypted. The console needs neither. */
+static inline int gpudec_cut_off(uint64_t shoff, uint16_t shnum, uint16_t shentsize, uint64_t size)
+{
+    return shnum && (shoff >= size || size - shoff < (uint64_t)shnum * shentsize);
+}
 
 /* Told what is going on, "Close the game now" included, and how far it is in
    files; total 0 where that cannot be said. */
 typedef void (*gpudec_step_t)(const char *what, int done, int total);
 
 /* For a dump that was copied whole but not decrypted whole. Finds what is
-   encrypted still or does not match the SHA-256 in the game's own file, and has
+   encrypted still or does not match the SHA-256 in the game's own file (or, where
+   that cannot match, has other headers than it), and has
    the next gpudec_run() do only that. Returns how many files that are, 0 when
    the dump is fine, -1 with the reason in err when it cannot be continued. */
 int gpudec_resume(const char *app_dir, const char *dump, const char *patch_dir, const char *patch_dump,
