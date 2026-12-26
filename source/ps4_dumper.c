@@ -262,6 +262,7 @@ int dump_ps4_cusa_app_real(
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found app PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
             extract_pfs_image(pfs_path, dst_app, "app", logpath);
+            if (copy_stalled) return -1;
         } else {
             write_log(logpath, "No app PFS found: %s", pfs_path);
         }
@@ -304,6 +305,7 @@ int dump_ps4_cusa_app_real(
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found patch PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
             extract_pfs_image(pfs_path, dst_pat, "patch", logpath);
+            if (copy_stalled) return -1;
         } else {
             write_log(logpath, "No patch PFS found: %s", pfs_path);
         }

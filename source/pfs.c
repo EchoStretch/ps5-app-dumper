@@ -16,6 +16,7 @@ along with this program; see the file COPYING. If not, see
 
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -27,7 +28,7 @@ along with this program; see the file COPYING. If not, see
 #include "sha256.h"
 #include "sums.h"
 
-#define BUFFER_SIZE   0x100000   /* 1 MB */
+#define BUFFER_SIZE   0x100000   /* 1 MB: from here on in blocks, read ahead */
 
 /* ----------------------------------------------------------------- */
 /*  Helper: safe string concatenation                                */
@@ -48,57 +49,67 @@ static char *strcat_alloc(const char *a, const char *b)
 }
 
 /* ----------------------------------------------------------------- */
-/*  Copy chunk with progress                                         */
+/*  Copy one file out of the image                                   */
 /* ----------------------------------------------------------------- */
+/* One block at a time: for files below BUFFER_SIZE, and for a mount that does
+   not take asynchronous reads. */
+static int copy_plain(int pfs_fd, uint64_t src_off, int out_fd, uint64_t size, SHA256_CTX *sum)
+{
+    if (!size) return 0;
+    char *buf = malloc(size < BUFFER_SIZE ? (size_t)size : BUFFER_SIZE);
+    uint64_t copied = 0;
+    while (buf && copied < size && !abort_requested()) {
+        size_t n = size - copied < BUFFER_SIZE ? (size_t)(size - copied) : BUFFER_SIZE;
+        if (pread(pfs_fd, buf, n, (off_t)(src_off + copied)) != (ssize_t)n) break;
+        if (pwrite(out_fd, buf, n, (off_t)copied) != (ssize_t)n) break;
+        if (sum) sha256_update(sum, (uint8_t *)buf, n);
+        copied += n;
+        __atomic_fetch_add(&total_bytes_copied, n, __ATOMIC_RELAXED);
+    }
+    free(buf);
+    return copied == size ? 0 : -1;
+}
+
 static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
                       uint64_t size, pfs_progress_cb progress)
 {
     int out_fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (out_fd < 0) return -1;
 
-    char *buf = malloc(BUFFER_SIZE);
-    if (!buf) { close(out_fd); return -1; }
-
-    uint64_t copied = 0;
-    SHA256_CTX sum;
+    SHA256_CTX ctx, *sum = sums_on() ? &ctx : NULL;
     unsigned char first[4] = {0};
-    sha256_init(&sum);
-    while (size) {
-        /* a single file can run to tens of gigabytes; a stop has to reach
-           it here, not after the last block */
-        if (abort_requested()) break;
+    size_t head = size < sizeof(first) ? (size_t)size : sizeof(first);
+    ssize_t got = head ? pread(pfs_fd, first, head, (off_t)src_off) : 0;
 
-        size_t chunk = (size > BUFFER_SIZE) ? BUFFER_SIZE : (size_t)size;
-        if (lseek(pfs_fd, src_off + copied, SEEK_SET) < 0) break;
-        if (read(pfs_fd, buf, chunk) != (ssize_t)chunk) break;
-        if (!copied) {
-            selflist_note(dst_path, buf, chunk);
-            if (chunk >= sizeof(first)) memcpy(first, buf, sizeof(first));
-        }
-        if (write(out_fd, buf, chunk) != (ssize_t)chunk) break;
-        if (sums_on()) sha256_update(&sum, (uint8_t *)buf, chunk);
+    if (got > 0) selflist_note(dst_path, first, (size_t)got);
+    if (sum) sha256_init(sum);
+    if (progress) progress(total_bytes_copied, folder_size_current, dst_path);
 
-        copied += chunk;
-        size   -= chunk;
-
-        // === PROGRESS UPDATE ===
-        total_bytes_copied += chunk;
-        if (progress) {
-            strncpy(current_copied, dst_path, sizeof(current_copied) - 1);
-            current_copied[sizeof(current_copied) - 1] = '\0';
-            progress(total_bytes_copied, folder_size_current, current_copied);
+    static int no_aio;      /* this console's image mount refused it once */
+    int ret = -1;
+    if (size >= BUFFER_SIZE && !no_aio) {
+        const size_t before = total_bytes_copied;
+        ret = fs_copy_range(pfs_fd, (off_t)src_off, out_fd, (size_t)size, sum);
+        if (ret != 0 && !copy_stalled && total_bytes_copied == before &&
+            (errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL)) {
+            write_log(g_log_path, "PFS image: no asynchronous reads (errno %d), copying block by block", errno);
+            no_aio = 1;
+            if (sum) sha256_init(sum);
         }
     }
+    if (size < BUFFER_SIZE || no_aio)
+        ret = copy_plain(pfs_fd, src_off, out_fd, size, sum);
 
-    free(buf);
-    if (close(out_fd) != 0 && !size) size = 1;
-    if (size) sums_fail(dst_path);
-    else if (sums_on()) {
+    /* closing a file with a transfer pending can hang as well */
+    if (!(ret != 0 && copy_stalled) && close(out_fd) != 0) ret = -1;
+
+    if (ret != 0) sums_fail(dst_path);
+    else if (sum) {
         uint8_t hash[32];
-        sha256_final(&sum, hash);
-        sums_add(dst_path, hash, first, sizeof(first));
+        sha256_final(sum, hash);
+        sums_add(dst_path, hash, first, got > 0 ? (size_t)got : 0);
     }
-    return (size == 0) ? 0 : -1;
+    return ret;
 }
 
 /* ----------------------------------------------------------------- */
@@ -120,7 +131,7 @@ static void parse_dir(int pfs_fd, const struct pfs_header_t *hdr,
         uint64_t end = pos + node->size;
 
         while (pos < end) {
-            if (abort_requested()) return;
+            if (abort_requested() || copy_stalled) return;
 
             struct dirent_t ent;
             if (lseek(pfs_fd, pos, SEEK_SET) < 0 ||
@@ -221,6 +232,7 @@ int unpfs(const char *pfs_path, const char *out_dir, pfs_progress_cb progress)
 cleanup:
     free(inodes);
     free(hdr);
+    if (copy_stalled) return -1;    /* a read may still be pending on it */
     close(pfs_fd);
     return 0;
 }

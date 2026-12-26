@@ -324,55 +324,88 @@ static int aio_wait_bounded(struct aiocb *cb)
   return -1;
 }
 
-typedef struct { struct aiocb r, w; } copy_cb_t;
+/* Two blocks take turns: while one is written and hashed the next is read. */
+typedef struct {
+    struct aiocb cb[2][2];      /* [block][0 read, 1 write] */
+    uint8_t      pending[2][2];
+    void        *buf[2];
+} copy_state_t;
 
-static int fs_ncopy_large(int src, int dst, size_t size, SHA256_CTX *sum)
+static int copy_start(copy_state_t *c, int slot, int writing, int fd, off_t off, size_t n)
 {
-  size_t copied = 0;
-  copy_cb_t *cb = calloc(1, sizeof(*cb));
-  void *buf = malloc(BUF_SIZE);
-  int ret = -1;
+    struct aiocb *cb = &c->cb[slot][writing];
+    memset(cb, 0, sizeof(*cb));
+    cb->aio_fildes = fd;
+    cb->aio_buf    = c->buf[slot];
+    cb->aio_nbytes = n;
+    cb->aio_offset = off;
+    if ((writing ? aio_write(cb) : aio_read(cb)) < 0) return -1;
+    c->pending[slot][writing] = 1;
+    return 0;
+}
 
-  if(!buf || !cb) goto done;
+/* 0 when all n bytes went through. A transfer that is given up on stays
+   pending: its buffer is the system's from then on. */
+static int copy_finish(copy_state_t *c, int slot, int writing, size_t n)
+{
+    struct aiocb *cb = &c->cb[slot][writing];
+    if (aio_wait_bounded(cb)) return -1;
+    c->pending[slot][writing] = 0;
+    ssize_t r = aio_return(cb);
+    if (r < 0) return -1;
+    /* a full or failing drive can take part of a block; a short read has no errno */
+    if ((size_t)r != n) { errno = writing ? EIO : 0; return -1; }
+    return 0;
+}
 
-  while(copied < size) {
-    size_t n = size - copied < BUF_SIZE ? size - copied : BUF_SIZE;
-    if(abort_requested()) { errno = ECANCELED; goto done; }
+static size_t copy_block(size_t left) { return left < BUF_SIZE ? left : BUF_SIZE; }
 
-    memset(&cb->r, 0, sizeof(cb->r));
-    cb->r.aio_fildes = src;
-    cb->r.aio_buf    = buf;
-    cb->r.aio_nbytes = n;
-    cb->r.aio_offset = (off_t)copied;
-    if(aio_read(&cb->r) < 0) goto done;
-    if(aio_wait_bounded(&cb->r)) return -1;    /* buf and cb stay the system's */
-    ssize_t got = aio_return(&cb->r);
-    if(got < 0) goto done;
-    if((size_t)got != n) { errno = 0; goto done; }
+int fs_copy_range(int src, off_t src_off, int dst, size_t size, SHA256_CTX *sum)
+{
+    size_t copied = 0;
+    int ret = -1, slot = 0, err, kept = 0;
+    const size_t room = copy_block(size);
+    copy_state_t *c;
 
-    memset(&cb->w, 0, sizeof(cb->w));
-    cb->w.aio_fildes = dst;
-    cb->w.aio_buf    = buf;
-    cb->w.aio_nbytes = n;
-    cb->w.aio_offset = (off_t)copied;
-    if(aio_write(&cb->w) < 0) goto done;
-    if(sum) sha256_update(sum, buf, n);     /* while the drive is busy */
-    if(aio_wait_bounded(&cb->w)) return -1;
-    ssize_t put = aio_return(&cb->w);
-    if(put < 0) goto done;
-    if((size_t)put != n) { errno = EIO; goto done; }    /* a full or failing drive can take part of a block */
+    if (!size) return 0;
+    if (!(c = calloc(1, sizeof(*c)))) return -1;
+    if (!(c->buf[0] = malloc(room))) goto done;
+    if (size > room && !(c->buf[1] = malloc(room))) goto done;
 
-    copied += n;
-    __atomic_fetch_add(&total_bytes_copied, n, __ATOMIC_RELAXED);
-  }
-  ret = 0;
+    if (copy_start(c, 0, 0, src, src_off, room)) goto done;
+    while (copied < size) {
+        const size_t n = copy_block(size - copied);
+        const size_t next = copy_block(size - copied - n);
 
-done:;
-  int err = errno;
-  free(buf);
-  free(cb);
-  errno = err;
-  return ret;
+        if (abort_requested()) { errno = ECANCELED; goto done; }
+        if (copy_finish(c, slot, 0, n)) goto done;
+        if (copy_start(c, slot, 1, dst, (off_t)copied, n)) goto done;
+        if (next && copy_start(c, !slot, 0, src, src_off + (off_t)(copied + n), next)) goto done;
+        if (sum) sha256_update(sum, c->buf[slot], n);
+        if (copy_finish(c, slot, 1, n)) goto done;
+
+        copied += n;
+        __atomic_fetch_add(&total_bytes_copied, n, __ATOMIC_RELAXED);
+        slot = !slot;
+    }
+    ret = 0;
+
+done:
+    err = errno;
+    /* what is still under way has to end before its buffer and files go */
+    for (int i = 0; i < 4; i++) {
+        int s = i / 2, w = i % 2;
+        if (!c->pending[s][w]) continue;
+        if (!copy_stalled && aio_wait_bounded(&c->cb[s][w]) == 0) aio_return(&c->cb[s][w]);
+        else kept = 1;
+    }
+    if (!kept) {
+        free(c->buf[0]);
+        free(c->buf[1]);
+        free(c);
+    }
+    errno = err;
+    return ret;
 }
 
 #define SMALL_FILE 0x100000
@@ -414,7 +447,7 @@ int fs_copy_file(const char *src, const char *dst)
     if (st.st_size < SMALL_FILE) {
         ret = fs_ncopy(src_fd, dst_fd, st.st_size, sum);
     } else {
-        ret = fs_ncopy_large(src_fd, dst_fd, st.st_size, sum);
+        ret = fs_copy_range(src_fd, 0, dst_fd, st.st_size, sum);
     }
 
 cleanup:
