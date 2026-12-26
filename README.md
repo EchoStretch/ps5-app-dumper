@@ -84,7 +84,7 @@ Every dump gets a list of SHA-256 checksums next to its folder, `<folder>.sha256
 
     python3 tools/verify-dumps/verify-dumps.py FOLDER_WITH_DUMPS
 
-It reports files that are different, missing, still encrypted or could not be copied, and changes nothing. The dumper itself calls a dump with such files **INCOMPLETE**, and the queue dumps it again. Dumps made without a list only get a quick check; `--make` writes a list from the files as they are, to check later copies against.
+It reports files that are different, missing, still encrypted or could not be copied, and changes nothing. The dumper itself calls a dump with such files **INCOMPLETE**. On 14.10, when all files were copied and only executables are still encrypted, starting the dump again resumes it: just those are decrypted. A dump that was cut short while copying is removed and done again; anything else is only replaced after asking, and the queue skips it. Dumps made without a list only get a quick check; `--make` writes a list from the files as they are, to check later copies against.
 
 ## Building
 

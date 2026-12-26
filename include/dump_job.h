@@ -62,8 +62,9 @@ void job_dest_path(const char *mount, const dumper_config_t *cfg, char *out, siz
    already running or the arguments do not resolve, with the reason placed
    in err (when given).
 
-   A dump of this title that was cut short is cleared away first - two
-   halves in one folder are worth nothing. A finished one, or a folder of
+   A dump of this title that was copied whole but has encrypted files left is
+   resumed, unless overwrite is set: only those are done. One that was cut short
+   is cleared away first - two halves in one folder are worth nothing. A finished one, or a folder of
    unknown origin, is only replaced with overwrite set; without it the call
    returns JOB_ERR_EXISTS and touches nothing. */
 int  job_start(const char *app_dir, const char *mount,

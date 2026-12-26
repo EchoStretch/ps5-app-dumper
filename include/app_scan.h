@@ -24,7 +24,9 @@ along with this program; see the file COPYING. If not, see
 /* target_scan() and its target_entry_t live in the core now */
 #include "webhb.h"
 
+#ifndef SANDBOX_PATH
 #define SANDBOX_PATH    "/mnt/sandbox/pfsmnt"
+#endif
 #define APP_SCAN_MAX    24
 #define DLC_MAX         32
 

@@ -286,6 +286,43 @@ dump_presence_t dump_presence(const char *dest, const char *title_id,
     return result;
 }
 
+int dump_worth_keeping(const char *dest, const char *title_id, int is_ps4, int split)
+{
+    char plain[DUMP_FOLDERS_MAX][64];
+    int count = dump_folders(title_id, is_ps4, split, plain);
+
+    for (int i = 0; i < count; i++) {
+        char found[4][64];
+        int n = folders_named(dest, plain[i], found, 4);
+        for (int k = 0; k < n; k++) {
+            char state[16] = {0};
+            if (dump_info_string(dest, found[k], "state", state, sizeof(state)) != 0 ||
+                !strcmp(state, "done") || !strcmp(state, "incomplete")) return 1;
+        }
+    }
+    return 0;
+}
+
+int dump_resumable(const char *dest, const char *title_id, int is_ps4, int split,
+                   char out[DUMP_FOLDERS_MAX][64])
+{
+    char plain[DUMP_FOLDERS_MAX][64];
+    int count = dump_folders(title_id, is_ps4, split, plain), any = 0;
+
+    memset(out, 0, DUMP_FOLDERS_MAX * 64);
+    for (int i = 0; i < count; i++) {
+        char found[4][64], state[16] = {0};
+        int n = folders_named(dest, plain[i], found, 4);
+        if (n > 1) return 0;                    /* which one is meant? */
+        if (!n) continue;
+        if (dump_info_string(dest, found[0], "state", state, sizeof(state)) != 0 ||
+            strcmp(state, "incomplete") != 0) return 0;
+        memcpy(out[i], found[0], 64);
+        any = 1;
+    }
+    return any;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Removing                                                           */
 /* ------------------------------------------------------------------ */

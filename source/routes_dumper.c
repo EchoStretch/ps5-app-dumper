@@ -29,6 +29,7 @@ along with this program; see the file COPYING. If not, see
 #include "dump_job.h"
 #include "dump_queue.h"
 #include "dump_store.h"
+#include "gpudec.h"
 #include "dump_library.h"
 #include "shadowmount.h"
 #include "utils.h"
@@ -222,7 +223,10 @@ static void handle_devices(whb_req_t *req)
             sb_json_str(&sb, cut[k].title[0] ? cut[k].title : cut[k].title_id);
             sb_puts(&sb, ",\"state\":");
             sb_json_str(&sb, cut[k].state);
-            sb_puts(&sb, "}");
+            char folders[DUMP_FOLDERS_MAX][64];
+            sb_printf(&sb, ",\"resumable\":%s}", gpudec_available() && cfg_now.enable_decrypter &&
+                      dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders)
+                      ? "true" : "false");
         }
     }
     free(cut);

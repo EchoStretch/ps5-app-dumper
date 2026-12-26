@@ -32,10 +32,13 @@ along with this program; see the file COPYING. If not, see
 #include <time.h>
 
 #include "app_launch.h"
+#include "app_scan.h"
 #include "dump_store.h"
 #include "elf2fself.h"
 #include "gpudec.h"
 #include "selflist.h"
+#include "sha256.h"
+#include "sums.h"
 #include "utils.h"
 
 #ifndef GPUDEC_TEST
@@ -64,7 +67,7 @@ static long boot_time(void)
 extern const unsigned char gpudec_elf[];
 extern const size_t gpudec_elf_len;
 
-static int g_runs, g_failed;
+static int g_runs, g_failed, g_listed;
 
 int gpudec_available(void) { return firmware() == 0x1410; }
 
@@ -211,6 +214,145 @@ static void drop_stale_copies(void)
     closedir(d);
 }
 
+/* The SHA-256 a SELF names for what it decrypts to. */
+static int self_digest(int fd, uint8_t digest[32])
+{
+    uint8_t h[32], e[64];
+    if (pread(fd, h, sizeof(h), 0) != sizeof(h) || !is_self_magic(h, sizeof(h))) return -1;
+    off_t at = 32 + (off_t)(h[24] | h[25] << 8) * 32;
+    if (pread(fd, e, sizeof(e), at) != sizeof(e) || memcmp(e, "\x7f" "ELF", 4)) return -1;
+    at = (at + 64 + (off_t)(e[56] | e[57] << 8) * 56 + 15) & ~(off_t)15;
+    return pread(fd, digest, 32, at + 0x20) == 32 ? 0 : -1;
+}
+
+typedef struct {
+    const char *mount[2];       /* where a file of this dump folder comes from, the first that has it */
+    gpudec_step_t step;
+    FILE *list;
+    int todo, good, differ;
+    char *err;
+    size_t err_size;
+} resume_t;
+
+/* 0 to go on. Only the source of a file that is in the dump is ever opened:
+   one the console never installed can hang it. */
+static int resume_file(resume_t *r, const char *path, const char *rel)
+{
+    static uint8_t a[4096], b[4096], buf[0x40000];
+    char from[PATH_MAX];
+    const char *mount = NULL;
+    struct stat sa, sb;
+    uint8_t want[32], got[32];
+    int rc = -1, redo = 0, src = -1, fd = open(path, O_RDONLY);
+    ssize_t n = fd < 0 ? -1 : pread(fd, a, sizeof(a), 0);
+    if (n < 0) { snprintf(r->err, r->err_size, "%s cannot be read, errno %d", rel, errno); goto out; }
+
+    int locked = still_encrypted(a, (size_t)n);
+    if (!locked && (n < 4 || memcmp(a, "\x7f" "ELF", 4))) { rc = 0; goto out; }
+    for (int i = 0; i < 2 && src < 0; i++) {
+        if (!r->mount[i] || !r->mount[i][0]) continue;
+        mount = r->mount[i];
+        snprintf(from, sizeof(from), SANDBOX_PATH "/%s/%s", mount, rel);
+        src = open(from, O_RDONLY);
+    }
+    if (src < 0) {
+        if (!locked) { rc = 0; goto out; }
+        snprintf(r->err, r->err_size, "the game has no %s", rel);
+        goto out;
+    }
+    if (locked) {
+        /* still what was copied, so it tells whether this is the same game */
+        if (fstat(fd, &sa) || fstat(src, &sb) || sa.st_size != sb.st_size ||
+            pread(src, b, (size_t)n, 0) != n || memcmp(a, b, (size_t)n)) {
+            snprintf(r->err, r->err_size, "the game is another version than the dump");
+            goto out;
+        }
+        redo = 1;
+    } else if (self_digest(src, want) == 0) {
+        SHA256_CTX c;
+        sha256_init(&c);
+        off_t at = 0;
+        while ((n = pread(fd, buf, sizeof(buf), at)) > 0) { sha256_update(&c, buf, (size_t)n); at += n; }
+        if (n < 0) { snprintf(r->err, r->err_size, "%s cannot be read, errno %d", rel, errno); goto out; }
+        sha256_final(&c, got);
+        redo = memcmp(want, got, 32) != 0;
+        if (redo) { r->differ++; write_log(g_log_path, "Does not match the game, decrypting it again: %s", rel); }
+        else r->good++;
+    }
+    if (redo) {
+        r->todo++;
+        fprintf(r->list, "%s/%s\n", mount, rel);
+        selflist_note(path, "\x4f\x15\x3d\x1d", 4);
+        sums_add(path, want, "\x7f" "ELF", 4);      /* hashed anew once it is decrypted */
+    }
+    rc = 0;
+out:
+    if (src >= 0) close(src);
+    if (fd >= 0) close(fd);
+    return rc;
+}
+
+static int resume_walk(resume_t *r, const char *root, const char *dir)
+{
+    struct dirent *e;
+    int rc = 0;
+    DIR *d = opendir(dir);
+    if (!d) { snprintf(r->err, r->err_size, "%s cannot be read, errno %d", dir, errno); return -1; }
+    while (rc == 0 && (e = readdir(d))) {
+        char p[PATH_MAX];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+        if (abort_requested()) { snprintf(r->err, r->err_size, "stopped"); rc = -1; }
+        else if (lstat(p, &st)) { snprintf(r->err, r->err_size, "%s cannot be read, errno %d", p, errno); rc = -1; }
+        else if (S_ISDIR(st.st_mode)) rc = resume_walk(r, root, p);
+        else if (S_ISREG(st.st_mode)) {
+            rc = resume_file(r, p, p + strlen(root) + 1);
+            r->step("Looking for what is missing", r->todo, 0);
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
+int gpudec_resume(const char *app_dir, const char *dump, const char *patch_dir, const char *patch_dump,
+                  gpudec_step_t step, char *err, size_t err_size)
+{
+    const int one = dump[0] && !strcmp(dump, patch_dump);       /* the update is in the game's folder */
+    resume_t r = { .step = step, .err = err, .err_size = err_size };
+    int rc = 0;
+    g_listed = 0;
+    mkdirs(GPUDEC_WORK);
+    if (!(r.list = fopen(GPUDEC_ONLY, "w"))) {
+        snprintf(err, err_size, "no list can be written, errno %d", errno);
+        return -1;
+    }
+    if (dump[0]) {
+        r.mount[0] = one ? patch_dir : app_dir;
+        r.mount[1] = one ? app_dir : NULL;
+        rc = resume_walk(&r, dump, dump);
+    }
+    if (rc == 0 && patch_dump[0] && !one && dir_exists(patch_dump)) {
+        r.mount[0] = patch_dir;
+        r.mount[1] = NULL;
+        rc = resume_walk(&r, patch_dump, patch_dump);
+    }
+    /* a few can differ for good, most of them only in another version */
+    if (rc == 0 && r.differ > 2 && r.differ > r.good) {
+        snprintf(err, err_size, "the game is another version than the dump");
+        rc = -1;
+    }
+    int bad = ferror(r.list);
+    if (fclose(r.list) || bad) {
+        if (rc == 0) snprintf(err, err_size, "no list can be written, errno %d", errno);
+        rc = -1;
+    }
+    if (rc || !r.todo) unlink(GPUDEC_ONLY);
+    else g_listed = 1;
+    write_log(g_log_path, "Resume: %d executables are fine, %d to decrypt", r.good, r.todo);
+    return rc ? -1 : r.todo;
+}
+
 static int start_helper(char *err, size_t err_size)
 {
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(ELFLDR_PORT) };
@@ -242,8 +384,8 @@ typedef struct {
     gpudec_result_t *res;
     char *err;
     size_t err_size;
-    char *done[128];    /* the lines of finished files, for on_file */
-    int done_count;
+    char **done;        /* the lines of finished files, for on_file */
+    int done_count, done_room;
 } run_t;
 
 /* "GOOD prx/a.prx, 1234 bytes, saved" or "BAD  ..." */
@@ -304,7 +446,7 @@ static void on_line(run_t *r, char *l)
         write_log(g_log_path, "Preparing to decrypt...");
     } else if (sscanf(l, "%d files, %d MB", &a, &b) == 2) {
         r->res->files = a;
-        write_log(g_log_path, "%d executables to decrypt", a);
+        write_log(g_log_path, "%d executables to decrypt, %d MB", a, b);
     } else if (sscanf(l, "load %d of %d:", &a, &b) == 2) {
         r->step("Preparing to decrypt - keep the game open", a - 1, b);
     } else if (strstr(l, "CLOSE THE GAME NOW")) {
@@ -334,11 +476,18 @@ static void on_line(run_t *r, char *l)
         write_log(g_log_path, "%s: %.*s%s", l[0] == 'G' ? "Good" : "Not verified",
                   end > name ? (int)(end - name) : (int)strlen(name), name, strstr(l, "NOT SAVED") ? " (could not be saved)" : "");
         /* placed when the helper is gone: no drive is written while the GPU works */
-        if (r->done_count < 128 && (r->done[r->done_count] = strdup(l))) r->done_count++;
+        if (r->done_count == r->done_room) {
+            char **more = realloc(r->done, (size_t)(r->done_room + 128) * sizeof(*more));
+            if (more) { r->done = more; r->done_room += 128; }
+        }
+        if (r->done_count < r->done_room && (r->done[r->done_count] = strdup(l))) r->done_count++;
+        else write_log(g_log_path, "Out of memory, left in " GPUDEC_WORK ": %s", l);
         r->step("Decrypting - stay on the home screen", r->done_count, r->res->files);
     } else if (!strncmp(l, "STOP", 4)) {
         snprintf(r->err, r->err_size, "%s", l + 4 + (l[4] == ' '));
         write_log(g_log_path, "Decryption stopped: %s", r->err);
+    } else if (!strncmp(l, "NOTE ", 5)) {
+        write_log(g_log_path, "%s", l + 5);
     } else if (!strncmp(l, "CLEANUP", 7)) {
         write_log(g_log_path, "Cleaning up failed: restart the PS5 before the next dump");
     } else if (!strncmp(l, "END ", 4)) {
@@ -355,6 +504,8 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
     size_t have = 0;
     memset(res, 0, sizeof(*res));
     err[0] = '\0';
+    if (!g_listed) unlink(GPUDEC_ONLY);     /* one that an earlier run left behind */
+    g_listed = 0;
 
     if (gpudec_used()) snprintf(err, err_size, "restart the PS5 first");
     else {
@@ -397,6 +548,7 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
             free(l);
         }
     for (int i = 0; i < r.done_count; i++) free(r.done[i]);
+    free(r.done);
     for (int half = 0; half < 2; half++) {
         char p[PATH_MAX];
         snprintf(p, sizeof(p), GPUDEC_WORK "/%s", r.half[half].mount);

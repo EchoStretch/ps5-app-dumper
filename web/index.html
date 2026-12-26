@@ -1338,7 +1338,7 @@ var presenceFor = null, presenceTimer;
 function presenceTag(titleId){
   var p = state.presence && state.presence[titleId];
   return p === "present"    ? '<span class="tag there" title="A finished dump of this title is on the drive">DUMPED</span>'
-       : p === "incomplete" ? '<span class="tag cut" title="An unfinished dump of this title is on the drive - it is removed and done again">UNFINISHED</span>' : "";
+       : p === "incomplete" ? '<span class="tag cut" title="An unfinished dump of this title is on the drive - it is resumed if only executables are missing, else removed and done again">UNFINISHED</span>' : "";
 }
 
 function presentCount(){
@@ -1915,7 +1915,7 @@ function updateAction(){
     return;
   }
 
-  if(!go.classList.contains("arm")) go.textContent = "Start dump";
+  if(!go.classList.contains("arm")) go.textContent = resumable(app) ? "Resume dump" : "Start dump";
 
   var ready = !!(app && state.target) && !(app && installing(app));
   go.disabled = !ready;
@@ -2128,7 +2128,7 @@ function start(){
     state.job = d.job;
     renderJob(d.job);
     updateAction();
-    toast("Dumping " + app.title, "ok");
+    toast((resumable(app) ? "Resuming " : "Dumping ") + app.title, "ok");
   }).catch(function(e){
     if(e.body && e.body.exists){
       /* a finished dump of this title is there - replacing it is a decision */
@@ -2148,6 +2148,13 @@ var overwriteArm;
 /* ---------------- dumps that were cut short ---------------- */
 var cutSig = null, cutArm;
 
+/* all files are there, only some executables are still encrypted */
+function resumable(app){
+  return !!app && (state.incomplete || []).some(function(c){
+    return c.resumable && c.mount === state.target && c.titleId === app.titleId;
+  });
+}
+
 function renderIncomplete(){
   var box = $("incomplete"), list = state.incomplete || [];
   var sig = list.map(function(c){ return c.mount + "/" + c.folder + c.state; }).join("~") + "#" + whb.busy;
@@ -2159,7 +2166,7 @@ function renderIncomplete(){
 
   box.innerHTML = '<div class="cut-head">Unfinished dumps</div>' + list.map(function(c, i){
     return '<div class="cut-row"><span class="meta"><span class="name">' + esc(c.title) + '</span>' +
-      '<span class="id">' + esc(c.dest + "/" + c.folder) + " &middot; " + esc(c.state === "running" ? "interrupted" : c.state) + '</span></span>' +
+      '<span class="id">' + esc(c.dest + "/" + c.folder) + " &middot; " + esc(c.state === "running" ? "interrupted" : c.state) + (c.resumable ? " - start its dump again to resume" : "") + '</span></span>' +
       '<button type="button" class="mini" data-cut="' + i + '"' + (whb.busy ? " disabled" : "") + '>Delete</button></div>';
   }).join("");
 

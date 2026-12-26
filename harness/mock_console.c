@@ -331,6 +331,8 @@ int dump_dlc_folder(const char *s, const char *name, const char *title_id, const
    its steps, for the page */
 int gpudec_available(void) { return getenv("HARNESS_GPUDEC") != NULL; }
 int gpudec_used(void) { return 0; }
+int gpudec_resume(const char *a, const char *d, const char *b, const char *p, gpudec_step_t step, char *e, size_t n)
+{ (void)a; (void)d; (void)b; (void)p; (void)step; (void)e; (void)n; return 1; }
 int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f, gpudec_step_t step, gpudec_result_t *r, char *e, size_t n)
 {
     (void)a; (void)d; (void)b; (void)p; (void)f; (void)e; (void)n;

@@ -35,6 +35,9 @@ void sums_add(const char *path, const uint8_t hash[32], const void *first, size_
 void sums_add_buffer(const char *path, const void *data, size_t size);
 void sums_fail(const char *path);
 void sums_skip(const char *path);       /* not on the console, so not in the dump */
+/* Takes over the list of a dump that is continued. -1 when there is none that
+   is whole, or files are missing from the dump by it. */
+int  sums_load(const char *folder);
 /* Writes the lists of all folders below dest. Returns the files listed, -1
    when a list could not be written. */
 int  sums_write(const char *dest, void (*step)(const char *what, int done, int total));

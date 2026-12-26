@@ -51,6 +51,8 @@ typedef struct {
     app_entry_t     app;
     char            dest[384];
     dumper_config_t cfg;
+    int             resume;         /* only decrypt what is still missing */
+    char            folders[DUMP_FOLDERS_MAX][64];  /* of the dump that is resumed */
     int             remove_first;   /* something of this title is in the way */
     int             dlc_only;       /* the DLC alone, the game stays as it is */
     uint32_t        dlc_pick;       /* bit i: app.dlc[i] was picked; 0 = all  */
@@ -197,6 +199,72 @@ static void worker_dlc_only(job_request_t *req)
     }
 }
 
+/* The files are all there; only the executables that did not come out are done
+   again. Until that worked the dump stays "incomplete" on the drive, so it can
+   be tried as often as it takes. */
+static void worker_resume(job_request_t *req)
+{
+    char dirs[DUMP_FOLDERS_MAX][512] = {{0}}, why[160] = "";
+    const char *dump, *patch;
+    int fself = req->cfg.enable_elf2fself;
+    gpudec_result_t dec = {0};
+
+    write_log(g_log_path, "Resuming the dump of %s in %s", req->app.title_id, req->dest);
+    set_stage("Looking for what is missing");
+    for (int i = 0; i < DUMP_FOLDERS_MAX; i++) {
+        if (!req->folders[i][0]) continue;
+        snprintf(dirs[i], sizeof(dirs[i]), "%s/%s", req->dest, req->folders[i]);
+        dump_info_int(req->dest, req->folders[i], "fself", &fself);     /* as the rest of it */
+        if (sums_load(dirs[i]) != 0) {
+            finish(JOB_FAILED, "INCOMPLETE, and it cannot be resumed: files are missing from %s, or its checksum list is. "
+                               "Delete it under \"Unfinished dumps\" to dump the game anew", req->folders[i]);
+            return;
+        }
+    }
+    /* the order dump_folders() has */
+    if (req->app.is_ps4 && req->cfg.split == 2) { dump = ""; patch = dirs[0]; }
+    else {
+        dump = dirs[0];
+        patch = !req->app.is_ps4 || !req->app.patch_dir[0] ? "" : req->cfg.split ? dirs[1] : dirs[0];
+    }
+
+    pthread_mutex_lock(&g_mtx);
+    g_status.state = JOB_RUNNING;
+    pthread_mutex_unlock(&g_mtx);
+
+    int todo = gpudec_resume(req->app.dir, dump, req->app.patch_dir, patch, set_step, why, sizeof(why));
+    if (todo < 0) {
+        if (abort_requested()) finish(JOB_ABORTED, "Stopped, the dump is as it was: %s", req->dest);
+        else finish(JOB_FAILED, "INCOMPLETE, and it cannot be resumed: %s. The dump is as it was", why);
+        return;
+    }
+    int bad = todo ? gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, fself, set_step, &dec, why, sizeof(why)) : 0;
+    int undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;
+    const char *restart = gpudec_used() ? ". Restart the PS5" : "";
+    write_log(g_log_path, "Resume: %d of %d good, %d not verified, %d encrypted files left in the dump%s%s",
+              dec.good, todo, dec.unverified, dec.encrypted, bad ? ", stopped: " : "", bad ? why : "");
+
+    if (sums_write(req->dest, set_step) < 0) {
+        write_log(g_log_path, "Checksums: the list of this dump could not be brought up to date");
+        if (!undone) undone = -1;
+    }
+    for (int i = 0; undone == 0 && i < DUMP_FOLDERS_MAX; i++) {
+        if (!req->folders[i][0]) continue;
+        dump_info_set_string(req->dest, req->folders[i], "state", "done");
+        dump_info_set_int(req->dest, req->folders[i], "finished", (int)time(NULL));
+    }
+
+    if (undone < 0)
+        finish(JOB_FAILED, "INCOMPLETE, everything is decrypted but the checksum list could not be written: %s%s", req->dest, restart);
+    else if (undone)
+        finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s - %d of %d decrypted%s%s%s%s",
+               undone, req->dest, dec.good + dec.unverified, todo, bad ? " (" : "", bad ? why : "", bad ? ")" : "", restart);
+    else
+        finish(JOB_DONE, "Dump complete: %s - %d more executables decrypted%s", req->dest, dec.good + dec.unverified, restart);
+    printf_notification("Dump %s, %d of %d missing executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
+                        dec.good + dec.unverified, todo, gpudec_used() ? "\nRestart the PS5 now." : "");
+}
+
 static void *worker(void *arg)
 {
     job_request_t *req = (job_request_t *)arg;
@@ -236,6 +304,14 @@ static void *worker(void *arg)
     int gpudec = req->cfg.enable_decrypter && gpudec_available();
     if (gpudec && gpudec_used()) {
         finish(JOB_FAILED, "Restart the PS5 first: no more games can be decrypted until then");
+        log_use_general();
+        free(req);
+        return NULL;
+    }
+
+    if (req->resume) {
+        worker_resume(req);
+        sums_reset(0);
         log_use_general();
         free(req);
         return NULL;
@@ -353,7 +429,7 @@ static void *worker(void *arg)
             write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
         undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;    /* one file can be both */
         if (dec.encrypted)
-            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, dump this game again", dec.encrypted);
+            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, start the dump again to resume", dec.encrypted);
         if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
         printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
@@ -392,7 +468,7 @@ static void *worker(void *arg)
             printf_notification("Dump INCOMPLETE:\n%d files could not be copied, see the log.", copy_failed_count);
             finish(JOB_FAILED, "INCOMPLETE, %d files could not be copied: %s%s", copy_failed_count, req->dest, note);
         } else if (undone) {
-            finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, dump this game again: %s%s", undone, req->dest, note);
+            finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s%s", undone, req->dest, note);
         } else
             finish(JOB_DONE, "Dump complete: %s%s", req->dest, note);
     }
@@ -509,7 +585,17 @@ static int job_start_ex(const char *app_dir, const char *mount,
         pthread_mutex_unlock(&g_start_mtx);
         return JOB_ERR_EXISTS;
     }
-    req->remove_first = (there != DUMP_ABSENT);
+    req->resume = there == DUMP_INCOMPLETE && !overwrite && cfg->enable_decrypter && gpudec_available() &&
+                  dump_resumable(req->dest, app.title_id, app.is_ps4, cfg->split, req->folders);
+    if (there == DUMP_INCOMPLETE && !req->resume && !overwrite &&
+        dump_worth_keeping(req->dest, app.title_id, app.is_ps4, cfg->split)) {
+        if (err && err_size)
+            snprintf(err, err_size, "%s has a dump in %s that was copied whole or renamed", app.title_id, req->dest);
+        free(req);
+        pthread_mutex_unlock(&g_start_mtx);
+        return JOB_ERR_EXISTS;
+    }
+    req->remove_first = (there != DUMP_ABSENT) && !req->resume;
 
     mkdirs(req->dest);
     if (!dir_exists(req->dest)) {

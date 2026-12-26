@@ -97,6 +97,35 @@ void sums_add_buffer(const char *path, const void *data, size_t size)
 void sums_fail(const char *path) { put(path, FAILED, NULL); }
 void sums_skip(const char *path) { put(path, NOT_HERE, NULL); }
 
+int sums_load(const char *folder)
+{
+    char line[PATH_MAX + 80], path[PATH_MAX];
+    int rc = 0, end = 0, n = 0, listed, failed;
+    snprintf(path, sizeof(path), "%s" SUMS_SUFFIX, folder);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    while (rc == 0 && fgets(line, sizeof(line), f)) {
+        uint8_t h[32];
+        int i = 0;
+        line[strcspn(line, "\r\n")] = '\0';
+        if (sscanf(line, "# end %d %d", &listed, &failed) == 2) { end = listed == n && !failed; continue; }
+        if (!strncmp(line, "# FAILED ", 9)) { rc = -1; continue; }
+        if (!strncmp(line, "# NOT INSTALLED ", 16)) {
+            snprintf(path, sizeof(path), "%s/%s", folder, line + 16);
+            sums_skip(path);
+            continue;
+        }
+        if (line[0] == '#') continue;
+        for (unsigned x; i < 32 && sscanf(line + 2 * i, "%2x", &x) == 1; i++) h[i] = (uint8_t)x;
+        if (i < 32 || strncmp(line + 64, "  ", 2) || !line[66]) { rc = -1; continue; }
+        snprintf(path, sizeof(path), "%s/%s", folder, line + 66);
+        put(path, AS_COPIED, h);
+        n++;
+    }
+    fclose(f);
+    return rc == 0 && end ? 0 : -1;
+}
+
 static int by_path(const void *a, const void *b)
 {
     const sum_t *x = a, *y = b;

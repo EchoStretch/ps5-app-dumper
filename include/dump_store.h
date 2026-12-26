@@ -85,6 +85,17 @@ int dump_folders(const char *title_id, int is_ps4, int split,
 dump_presence_t dump_presence(const char *dest, const char *title_id,
                               int is_ps4, int split);
 
+/* 1 when the dump of this title was copied whole and only lacks decrypted
+   executables. Its folders, with their title suffix, go to out; one the title
+   has not got (a PS4 game without an update) is "". */
+int dump_resumable(const char *dest, const char *title_id, int is_ps4, int split,
+                   char out[DUMP_FOLDERS_MAX][64]);
+
+/* 1 when a folder of this title is more than a copy that was cut short: copied
+   whole, finished, or without a note of ours, as after a rename. Such a one is
+   never deleted without asking. */
+int dump_worth_keeping(const char *dest, const char *title_id, int is_ps4, int split);
+
 /* Writes the info file of every folder of this dump. */
 void dump_info_write(const char *dest, int is_ps4, int split, const dump_info_t *info);
 

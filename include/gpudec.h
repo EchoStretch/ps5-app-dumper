@@ -28,6 +28,9 @@ along with this program; see the file COPYING. If not, see
 #define GPUDEC_WORK "/data/ps5-app-dumper-work"
 #endif
 
+/* what the helper has to do, one "<mount>/<path>" a line; without it, everything */
+#define GPUDEC_ONLY GPUDEC_WORK "/only"
+
 /* 1 on the firmware the method was proven on */
 int gpudec_available(void);
 
@@ -45,6 +48,13 @@ typedef struct {
 /* Told what is going on, "Close the game now" included, and how far it is in
    files; total 0 where that cannot be said. */
 typedef void (*gpudec_step_t)(const char *what, int done, int total);
+
+/* For a dump that was copied whole but not decrypted whole. Finds what is
+   encrypted still or does not match the SHA-256 in the game's own file, and has
+   the next gpudec_run() do only that. Returns how many files that are, 0 when
+   the dump is fine, -1 with the reason in err when it cannot be continued. */
+int gpudec_resume(const char *app_dir, const char *dump, const char *patch_dir, const char *patch_dump,
+                  gpudec_step_t step, char *err, size_t err_size);
 
 /* Decrypts the running game app_dir (PPSA12345-app0, CUSA12345-app0) into its
    finished dump, and a PS4 game's update patch_dir into patch_dump. Either
