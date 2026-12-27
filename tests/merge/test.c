@@ -125,6 +125,10 @@ int main(void)
     OK(has("d/G/Media/Modules/il2Cpp.prx", SELF "new il2cpp, longer") && has("d/G/Media/data", "new data") && has("d/G/Media/Extra/x", "x"));
     (void)!system("rm -rf d2 && cp -r d d2");
 
+    /* the list a crash while decrypting leaves behind is enough to go on */
+    OK(sums_write("d", step) == 6);
+    OK(system("cd d/G && grep -v '^#' ../G.sha256 | sha256sum -c --quiet && cp ../G.sha256 ../../d2/") == 0);
+
     pid_t pid = helper(good, 6);
     OK(gpudec_run("G-app0", "d/G", "G-patch0", "d/G", 0, step, &r, err, sizeof(err)) == 0);
     waitpid(pid, NULL, 0);
@@ -137,6 +141,7 @@ int main(void)
 
     /* all of it still encrypted: a resume takes each from where it comes from */
     selflist_reset(); sums_reset(1);
+    OK(sums_load("d2/G") == 0);
     int todo = gpudec_resume("G-app0", "d2/G", "G-patch0", "d2/G", step, err, sizeof(err));
     if (todo < 0) printf("   resume: %s\n", err);
     OK(todo == 4);

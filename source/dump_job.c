@@ -415,6 +415,18 @@ static void *worker(void *arg)
     char note[240] = "";
     int undone = 0;     /* executables that are still encrypted or were damaged on the way */
     if (copy_stalled) rc = -1;
+    if (gpudec && rc == 0 && !abort_requested() && !copy_failed_count) {
+        /* Decrypting can take the console down. What was copied is kept then:
+           with its list and as "incomplete", the dump goes on from there. */
+        if (sums_write(req->dest, set_step) >= 0) {
+            info.state = "incomplete";
+            info.finished = time(NULL);
+            info.bytes = app_bytes;
+            dump_info_write(req->dest, req->app.is_ps4, req->cfg.split, &info);
+        }
+        set_stage("Writing everything to the drive");
+        sync();
+    }
     if (gpudec && rc == 0 && !abort_requested() && copy_failed_count)
         /* it has to be dumped again anyway: no reason to close the game */
         write_log(g_log_path, "Decryption skipped: %d files could not be copied", copy_failed_count);

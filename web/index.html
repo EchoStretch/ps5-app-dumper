@@ -817,7 +817,7 @@ function dumpedTag(titleId){
   (state.dumps || []).forEach(function(d){
     if(d.titleId !== titleId || /-ac$/.test(d.folder)) return;
     if(!d.state || d.state === "done") done.push(dumpPath(d));
-    else if(!(d.state === "running" && whb.busy)) cut.push(dumpPath(d));
+    else if(!(whb.busy && (d.state === "running" || (state.job && state.job.titleId === titleId)))) cut.push(dumpPath(d));
   });
   return done.length ? '<span class="tag there" title="Dumped: ' + esc(done.join(", ")) + '">DUMPED</span>'
        : cut.length ? '<span class="tag cut" title="Only an unfinished dump: ' + esc(cut.join(", ")) + '">UNFINISHED</span>' : "";
