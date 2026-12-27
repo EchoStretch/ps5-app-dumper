@@ -28,6 +28,11 @@ along with this program; see the file COPYING. If not, see
 
 #include "app_scan.h"
 #include "utils.h"
+#include "ps4_pkg.h"
+
+#ifndef META_CACHE
+#define META_CACHE "/data/homebrew/ps5-app-dumper/titles"
+#endif
 
 /* ------------------------------------------------------------------ */
 /*  param.sfo (PS4 titles)                                             */
@@ -142,11 +147,13 @@ static int json_read_string(const char *path, const char *key,
 
 /* sce_sys lives in the mount itself; appmeta copies are the fallback for
    titles whose sandbox does not expose the metadata. */
-static void meta_dirs(const app_entry_t *app, char dirs[3][256])
+#define APPMETA_DIRS 5
+static void appmeta_dirs(const char *title_id, char dirs[APPMETA_DIRS][256]);
+
+static void meta_dirs(const app_entry_t *app, char dirs[1 + APPMETA_DIRS][256])
 {
     snprintf(dirs[0], 256, "%s/%s/sce_sys", SANDBOX_PATH, app->dir);
-    snprintf(dirs[1], 256, "/system_data/priv/appmeta/%s", app->title_id);
-    snprintf(dirs[2], 256, "/user/appmeta/%s", app->title_id);
+    appmeta_dirs(app->title_id, dirs + 1);
 }
 
 /* The title's name in the language param.json calls its default, else in
@@ -219,19 +226,24 @@ static void read_metadata(char dirs[][256], int dir_count, int is_ps4,
     }
 }
 
-/* The appmeta copies, which exist whether or not the title is running. */
-static void appmeta_dirs(const char *title_id, char dirs[2][256])
+/* The appmeta copies, which exist whether or not the title is running. Those
+   of titles on USB extended storage are kept apart; the last folder is ours,
+   see meta_from_package. */
+static void appmeta_dirs(const char *title_id, char dirs[APPMETA_DIRS][256])
 {
     snprintf(dirs[0], 256, "/system_data/priv/appmeta/%s", title_id);
     snprintf(dirs[1], 256, "/user/appmeta/%s", title_id);
+    snprintf(dirs[2], 256, "/system_data/priv/appmeta/external/%s", title_id);
+    snprintf(dirs[3], 256, "/user/appmeta/external/%s", title_id);
+    snprintf(dirs[4], 256, META_CACHE "/%s", title_id);
 }
 
 static void app_read_metadata(app_entry_t *app)
 {
-    char dirs[3][256];
+    char dirs[1 + APPMETA_DIRS][256];
     meta_dirs(app, dirs);
 
-    read_metadata(dirs, 3, app->is_ps4,
+    read_metadata(dirs, 1 + APPMETA_DIRS, app->is_ps4,
                   app->title, sizeof(app->title),
                   app->version, sizeof(app->version));
 
@@ -245,10 +257,10 @@ int app_icon_path(const app_entry_t *app, char *out, size_t out_size)
 {
     if (!app || !out || out_size == 0) return -1;
 
-    char dirs[3][256];
+    char dirs[1 + APPMETA_DIRS][256];
     meta_dirs(app, dirs);
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 1 + APPMETA_DIRS; i++) {
         snprintf(out, out_size, "%s/icon0.png", dirs[i]);
         if (file_exists(out)) return 0;
     }
@@ -545,6 +557,8 @@ int title_is_disc_game(const char *title_id)
     char path[96];
     snprintf(path, sizeof(path), "/system_data/priv/appmeta/%s/disc_info.dat", title_id);
     if (file_exists(path)) return 1;
+    snprintf(path, sizeof(path), "/system_data/priv/appmeta/external/%s/disc_info.dat", title_id);
+    if (file_exists(path)) return 1;
 
     /* What was assumed before that was known; seen in PS4 kernel logs, never
        on this PS5. Costs nothing to keep. */
@@ -556,10 +570,10 @@ int library_icon_path(const char *title_id, char *out, size_t out_size)
 {
     if (!title_id || !out || out_size == 0) return -1;
 
-    char dirs[2][256];
+    char dirs[APPMETA_DIRS][256];
     appmeta_dirs(title_id, dirs);
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < APPMETA_DIRS; i++) {
         snprintf(out, out_size, "%s/icon0.png", dirs[i]);
         if (file_exists(out)) return 0;
     }
@@ -573,11 +587,11 @@ int library_pic_path(const char *title_id, char *out, size_t out_size)
     if (!out || out_size == 0 || !is_title_id(title_id)) return -1;
 
     static const char *names[] = { "pic0.png", "pic1.png", NULL };
-    char dirs[2][256];
+    char dirs[APPMETA_DIRS][256];
     appmeta_dirs(title_id, dirs);
 
     for (int n = 0; names[n]; n++) {
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < APPMETA_DIRS; i++) {
             snprintf(out, out_size, "%s/%s", dirs[i], names[n]);
             if (file_exists(out)) return 0;
         }
@@ -640,6 +654,36 @@ static int pbm_percent(const char *path)
 
     fclose(f);
     return pct;
+}
+
+int title_blocks_missing(const char *title_id, uint64_t offset, uint64_t size)
+{
+    if (!is_title_id(title_id)) return -1;
+    FILE *f = NULL;
+    for (int r = 0; g_app_roots[r].path && !f; r++) {
+        char path[320];
+        snprintf(path, sizeof(path), "%s/%s/app.pbm", g_app_roots[r].path, title_id);
+        f = fopen(path, "rb");
+    }
+    if (!f) return -1;
+
+    unsigned char head[PBM_HEADER];
+    int missing = -1;
+    if (fread(head, 1, sizeof(head), f) == sizeof(head) && memcmp(head, "pdbm", 4) == 0) {
+        const uint64_t blocks = (uint32_t)head[0x22] | ((uint32_t)head[0x23] << 8) |
+                                ((uint32_t)head[0x24] << 16) | ((uint32_t)head[0x25] << 24);
+        const uint64_t first = offset >> 16, end = (offset + size + 0xffff) >> 16;
+        if (first <= end && end <= blocks && fseek(f, (long)(PBM_HEADER + first / 8), SEEK_SET) == 0) {
+            int byte = 0;
+            missing = 0;
+            for (uint64_t i = first; i < end; i++) {
+                if ((i == first || i % 8 == 0) && (byte = fgetc(f)) == EOF) { missing = -1; break; }
+                if (!(byte & (0x80 >> (i % 8)))) missing++;
+            }
+        }
+    }
+    fclose(f);
+    return missing;
 }
 
 /* The listing is polled; the bitmap is only read again when it changed. */
@@ -820,6 +864,46 @@ static void library_find_addcont(library_entry_t *e)
     }
 }
 
+/* A PS4 title whose metadata the console keeps nowhere we know of still has it
+   in its package, in the clear. Taken from there once and kept. */
+static void meta_from_package(const char *title_id, const char *root)
+{
+    static const struct { uint32_t type; const char *name; } want[] = { {0x1000, "param.sfo"}, {0x1200, "icon0.png"} };
+    static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+    char dirs[APPMETA_DIRS][256], pkg[320], path[512], tmp[520];
+    appmeta_dirs(title_id, dirs);
+    snprintf(pkg, sizeof(pkg), "%s/%s/app.pkg", root, title_id);
+
+    pthread_mutex_lock(&mtx);
+    for (int w = 0; w < 2; w++) {
+        int have = 0;
+        for (int i = 0; !have && i < APPMETA_DIRS; i++) {
+            snprintf(path, sizeof(path), "%s/%s", dirs[i], want[w].name);
+            have = file_exists(path);
+        }
+        uint32_t at = 0, size = 0;
+        /* only what is known to have been downloaded is read */
+        if (have || title_blocks_missing(title_id, 0, 0x10000) != 0 ||
+            ps4_pkg_find(pkg, want[w].type, &at, &size) != 0 || size > (8 << 20) ||
+            title_blocks_missing(title_id, at, size) != 0) continue;
+
+        uint8_t *b = malloc(size);
+        FILE *in = b ? fopen(pkg, "rb") : NULL;
+        int ok = in && !fseeko(in, at, SEEK_SET) && fread(b, 1, size, in) == size;
+        if (in) fclose(in);
+        if (ok) {       /* path is the one in the cache now, the last looked at */
+            mkdirs(dirs[APPMETA_DIRS - 1]);
+            snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+            FILE *out = fopen(tmp, "wb");
+            ok = out && fwrite(b, 1, size, out) == size;
+            if (out && fclose(out)) ok = 0;
+            if (!ok || rename(tmp, path)) unlink(tmp);
+        }
+        free(b);
+    }
+    pthread_mutex_unlock(&mtx);
+}
+
 static void library_fill(library_entry_t *e, const char *title_id, const char *root, const char *label)
 {
     memset(e, 0, sizeof(*e));
@@ -831,9 +915,11 @@ static void library_fill(library_entry_t *e, const char *title_id, const char *r
     strncpy(e->source, label, sizeof(e->source) - 1);
     e->is_ps4 = (strncmp(title_id, "CUSA", 4) == 0);
 
-    char dirs[2][256];
+    if (e->is_ps4) meta_from_package(e->title_id, root);
+
+    char dirs[APPMETA_DIRS][256];
     appmeta_dirs(e->title_id, dirs);
-    read_metadata(dirs, 2, e->is_ps4,
+    read_metadata(dirs, APPMETA_DIRS, e->is_ps4,
                   e->title, sizeof(e->title),
                   e->version, sizeof(e->version));
 

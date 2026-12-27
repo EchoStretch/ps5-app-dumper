@@ -24,6 +24,7 @@
 #include <pthread.h>
 #include <time.h>
 
+#include "gpudec.h"
 #include "app_scan.h"
 #include "app_launch.h"
 #include "routes.h"
@@ -195,6 +196,7 @@ int title_drop_mount_link(const char *id, const char *target)
 int title_installed_percent(const char *id) { return (id && !strcmp(id, "CUSA00900")) ? 63 : (id && !strcmp(id, "PPSA04567")) ? 73 : 100; }
 /* Bloodborne is still arriving; Spider-Man wants 7 of 21 chunks and has them */
 int title_install_pending(const char *id) { return id && !strcmp(id, "CUSA00900"); }
+int title_blocks_missing(const char *id, uint64_t offset, uint64_t size) { (void)id; (void)offset; (void)size; return -1; }
 int title_playgo_status(const char *id, playgo_status_t *st) { if (!id || strcmp(id, "PPSA04567")) return -1; st->chunks = 21; st->wanted = 7; st->here = 7; return 0; }
 
 /* up two seconds after its launch, and never mounted */
@@ -322,6 +324,24 @@ int dump_dlc_folder(const char *s, const char *name, const char *title_id, const
     snprintf(p, sizeof(p), "%s/%s/localcacheps5/data.bin", dest, name); FILE *f = fopen(p, "w"); if (f) { fputs("dlc", f); fclose(f); }
     snprintf(p, sizeof(p), "%s/%s.dump-info.json", dest, name); f = fopen(p, "w");
     if (f) { fprintf(f, "{\n  \"kind\": \"dlc\",\n  \"titleId\": \"%s\",\n  \"title\": \"MILESDLC01\",\n  \"state\": \"done\",\n  \"bytes\": 3\n}\n", title_id); fclose(f); }
+    return 0;
+}
+
+/* decryption by the GPU is the console's own business; HARNESS_GPUDEC=1 plays
+   its steps, for the page */
+int gpudec_available(void) { return getenv("HARNESS_GPUDEC") != NULL; }
+int gpudec_used(void) { return 0; }
+int gpudec_resume(const char *a, const char *d, const char *b, const char *p, gpudec_step_t step, char *e, size_t n)
+{ (void)a; (void)d; (void)b; (void)p; (void)step; (void)e; (void)n; return 1; }
+int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f, gpudec_step_t step, gpudec_result_t *r, char *e, size_t n)
+{
+    (void)a; (void)d; (void)b; (void)p; (void)f; (void)e; (void)n;
+    memset(r, 0, sizeof(*r));
+    r->files = r->good = 44;
+    for (int i = 0; i < 44; i++) { step("Loading the executables - keep the game open", i, 44); usleep(50000); }
+    step("Closing the game - if it stays open, close it yourself", 0, 0); sleep(3);
+    for (int i = 0; i <= 44; i++) { step("Decrypting - stay on the home screen", i, 44); usleep(50000); }
+    for (int i = 0; i < 44 && !abort_requested(); i++) { step("Checking the dump", i, 44); usleep(100000); }
     return 0;
 }
 

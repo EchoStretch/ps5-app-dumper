@@ -26,6 +26,9 @@ along with this program; see the file COPYING. If not, see
 #include "ps5_pkg.h"
 #include "utils.h"
 
+#include "gpudec.h"
+#include "playgo_skip.h"
+
 extern int decrypt_all(const char *src_game, const char *dst_game,
                        int do_elf2fself, int do_backport, int is_ps4);
 /* ps4_pkg.h shares its include guard and struct names with ps5_pkg.h */
@@ -88,6 +91,16 @@ int dump_ps5_ppsa_app(
         }
     }
 
+    char sce_sys[1100];
+    snprintf(sce_sys, sizeof(sce_sys), "%s/sce_sys", dst_game);
+    int left_out = playgo_skip_load(ppsa_short, sce_sys, src_game);
+    if (left_out > 0)
+        write_log(logpath, "%d files are of chunks this console never installed, they are left out", left_out);
+    else if (left_out < 0) {
+        write_log(g_log_path, "Parts of %s were never installed, and it cannot be told which files those are", ppsa_short);
+        if (gpudec_available()) return DUMP_PARTS_UNKNOWN;
+    }
+
     /* ------------------- 2. RESET PROGRESS GLOBALS ------------------- */
     progress_thread_run = 0;
     if (progress_thread) {
@@ -96,11 +109,17 @@ int dump_ps5_ppsa_app(
     }
     folder_size_current = 0;
     total_bytes_copied = 0;
+    folder_files = files_copied = 0;
     copy_start_time = 0;
     current_copied[0] = '\0';
 
     /* ------------------- 3. CALCULATE TOTAL SIZE ------------------- */
-    size_walker(src_game, &folder_size_current);
+    size_t files = 0;
+    tree_walker(src_game, &folder_size_current, &files);
+    const size_t skipped = (size_t)playgo_skip_count();
+    folder_files = files > skipped ? files - skipped : 0;
+    write_log(logpath, "%zu files, %.1f GB", folder_files, folder_size_current / 1073741824.0);
+    if (folder_size_current > playgo_skip_bytes()) folder_size_current -= playgo_skip_bytes();
     if (folder_size_current == 0) {
         write_log(logpath, "Warning: No files found in %s", src_game);
         return -1;
@@ -207,7 +226,8 @@ int dump_ps5_ppsa_app(
     }
 
     /* ------------------- 10. OPTIONAL DECRYPTION ------------------- */
-    if (do_decrypt) {
+    /* with the GPU method the job does it, after the DLC: the game has to be closed for it */
+    if (do_decrypt && !gpudec_available()) {
         write_log(logpath, "Starting decryption (elf2fself=%d, backport=%d)...", do_elf2fself, do_backport);
         printf_notification("Decrypting...");
         int dec_err = decrypt_all(src_game, dst_game, do_elf2fself, do_backport, 0);

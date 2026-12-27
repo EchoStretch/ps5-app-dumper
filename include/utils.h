@@ -18,22 +18,33 @@ along with this program; see the file COPYING. If not, see
 #define UTILS_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <time.h>
 #include <sys/types.h>
 
 /* log, notifications, storage and the file basics live in the core now */
 #include "webhb.h"
+#include "sha256.h"
 
 int read_npwr_id(const char *npbind_path, char *npwr_out, size_t out_size);
 int fs_copy_file(const char *src, const char *dst);
+/* size bytes of src from src_off on, to the start of dst; sum may be NULL. When
+   it fails with copy_stalled set, neither file may be closed. */
+int fs_copy_range(int src, off_t src_off, int dst, size_t size, SHA256_CTX *sum);
 int copy_file_track(const char *src, const char *dst);
 void copy_dir_recursive_tracked(const char *src, const char *dst);
 void size_walker(const char *path, size_t *acc);
+void tree_walker(const char *path, size_t *acc, size_t *files);
+long long copy_eta(uint64_t total);
 void *progress_status_func(void *arg);
 
 extern size_t folder_size_current;
 extern size_t total_bytes_copied;
+extern size_t folder_files;         /* files of the running dump, 0 when not counted */
+extern size_t files_copied;
+extern int    copy_stalled;         /* a read or write never came back: only a restart helps */
+extern int    copy_failed_count;    /* files the running dump could not copy whole */
 extern char current_copied[256];
 extern int progress_thread_run;
 extern time_t copy_start_time;

@@ -12,6 +12,9 @@ WHB_APP     := ps5-app-dumper
 WHB_PAGE    := web/index.html
 WHB_ICON    := assets/tile/icon0.png
 WHB_CFLAGS  := -Iinclude
+# make DETAILS=1 logs every step of the 14.xx decryption, for tests
+DEC_FLAGS   := $(if $(DETAILS),,-DDEC_QUIET -s)
+WHB_CFLAGS  += $(DEC_FLAGS)
 # A build for testers - a day, a firmware, a list of consoles - is webhb's.
 # The values live in test-build.mk (not in git; test-build.mk.example shows
 # the lines) and are read for `make test-build` only, which puts the ELF into
@@ -23,10 +26,19 @@ endif
 # files earlier Makefiles generated into source/ may still lie around
 WHB_SOURCES := $(filter-out source/web_assets.c source/tile_assets.c source/self_elf.c source/self_elf_none.c, \
                             $(wildcard source/*.c))
+# the 14.xx decryption helper, a payload of its own that source/gpudec.c starts
+WHB_SOURCES += build/gpudec_elf.c
 # the dumper's pretend console is harness/, which fakes titles and drives too
 WHB_NO_SIM  := 1
 
 include $(WHB_ROOT)/webhb/webhb.mk
+
+build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/selfpager.c include/selfpager.h include/gpudec.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Werror -Wno-unused-function $(DEC_FLAGS) -Iinclude $(WHB_INC) -o $@ tools/selfprobe/gpuall.c
+
+build/gpudec_elf.c: build/gpudec.elf
+	$(WHB_ROOT)/tools/bin2c.sh $< gpudec_elf > $@
 
 clean: clean-legacy
 clean-legacy:

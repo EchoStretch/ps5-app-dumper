@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#07090d">
+<meta name="theme-color" content="#0b070d">
 <title>PS5 App Dumper</title>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/app.webmanifest">
@@ -11,7 +11,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="App Dumper">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230d1726'/><rect x='2' y='2' width='60' height='60' rx='12' fill='none' stroke='%232f9dff' stroke-opacity='.55' stroke-width='2'/><g fill='none' stroke='%232f9dff' stroke-width='4.4' stroke-linecap='round' stroke-linejoin='round'><path d='M32 14v22'/><path d='M23.5 28.5 32 37l8.5-8.5'/><path d='M15 40v6.5a3.5 3.5 0 0 0 3.5 3.5h27a3.5 3.5 0 0 0 3.5-3.5V40'/></g></svg>">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231a0d26'/><rect x='2' y='2' width='60' height='60' rx='12' fill='none' stroke='%23a855f7' stroke-opacity='.55' stroke-width='2'/><g fill='none' stroke='%23a855f7' stroke-width='4.4' stroke-linecap='round' stroke-linejoin='round'><path d='M32 14v22'/><path d='M23.5 28.5 32 37l8.5-8.5'/><path d='M15 40v6.5a3.5 3.5 0 0 0 3.5 3.5h27a3.5 3.5 0 0 0 3.5-3.5V40'/></g></svg>">
 <!-- @WHB:head@ -->
 <style>
 /* ------------------------------------------------------------------ *
@@ -19,6 +19,39 @@
  *  What is about dumping; the rest comes with the kit (webhb/web/whb.css).
  * ------------------------------------------------------------------ */
 /* @WHB_CSS@ */
+
+/* The kit is blue, this page is purple: its rules that name a colour, again. */
+:root{--bg:#0b070d;--bg-lift:#130d17;--panel:#1c1121;--panel-2:#231629;--line:rgba(180,150,220,.14);--line-soft:rgba(180,150,220,.07);--ink:#f2e8f7;--ink-dim:#a08bab;--ink-faint:#6e5d78;--accent:#a855f7;--accent-deep:#7e22ce;--violet:#4dd0e1}
+body::before{background: radial-gradient(120% 70% at 50% -10%,rgba(168,85,247,.16),transparent 60%), radial-gradient(80% 50% at 100% 0%,rgba(107,33,168,.10),transparent 70%)}
+.mark{background:linear-gradient(160deg,rgba(168,85,247,.22),rgba(168,85,247,.02));box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 0 22px -6px rgba(168,85,247,.55)}
+.live{background:rgba(19,13,27,.7)}
+.live.menu[aria-expanded=true]{border-color:rgba(168,85,247,.5)}
+.menu-pop button:hover,.menu-pop button.on{background:rgba(168,85,247,.14)}
+.head .num{border:1px solid rgba(168,85,247,.35)}
+.picker{background:rgba(8,4,12,.82)}
+.picker-list{scrollbar-color:rgba(168,85,247,.35) transparent}
+.picker-list::-webkit-scrollbar-thumb{background:rgba(168,85,247,.3)}
+.tabs{background:#140c1a}
+.tabs button[aria-selected="true"]{background:rgba(168,85,247,.2)}
+.mini{background:rgba(168,85,247,.14);border:1px solid rgba(168,85,247,.45);color:#d8b4fe}
+.mini:hover{background:rgba(168,85,247,.26)}
+.banner{background:rgba(168,85,247,.1);border:1px solid rgba(168,85,247,.4)}
+.banner .spin{border:2px solid rgba(168,85,247,.3)}
+.spin{border:2px solid rgba(168,85,247,.3)}
+.sw span{background:#2b1d32}
+.sw input:checked+span{background:rgba(168,85,247,.3)}
+.sw input:checked+span::after{box-shadow:0 0 10px rgba(168,85,247,.8)}
+.seg{background:#160d1c}
+.seg button[aria-pressed="true"]{background:rgba(168,85,247,.22)}
+select,input[type=text]{background:#160d1c}
+#logbox{background:#09050b;scrollbar-color:rgba(168,85,247,.35) transparent}
+#logbox::-webkit-scrollbar-thumb{background:rgba(168,85,247,.3)}
+.skel{background:linear-gradient(90deg,#1f1325,#291a31,#1f1325)}
+.actions{background:linear-gradient(180deg,rgba(11,7,16,0),rgba(11,7,16,.94) 34%)}
+.go{box-shadow:0 10px 30px -12px rgba(168,85,247,.95),inset 0 1px 0 rgba(255,255,255,.28)}
+.go:hover:not(:disabled){box-shadow:0 14px 36px -12px rgba(168,85,247,1)}
+.go:disabled{background:#261a2c}
+.toast{background:#231629}
 
 #view-dumps{max-width:1080px}
 .dumpgroup{margin:0 0 8px;font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-faint)}
@@ -37,7 +70,7 @@
 /* dumps as cards: a grid, whose gap the console's browser does honour */
 .dumpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));grid-gap:12px;gap:12px}
 .dumpcard{border:1px solid var(--line-soft);border-radius:10px;background:var(--panel-2);overflow:hidden;min-width:0}
-.dumpcard .pic{display:block;width:100%;padding-top:100%;position:relative;background:#0a0e14}
+.dumpcard .pic{display:block;width:100%;padding-top:100%;position:relative;background:#100a14}
 .dumpcard .pic img,.dumpcard .pic .noimg{position:absolute;top:0;left:0;width:100%;height:100%}
 .dumpcard .pic img{object-fit:cover}
 .dumpcard .pic .noimg{display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:13px;
@@ -85,23 +118,27 @@ main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;a
 .row.stack .subdir-ctl{margin-top:8px}
 .row.stack .subdir-ctl input{flex:1;max-width:none;width:100%;min-width:0}
 .inuse{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);
-  border:1px solid rgba(47,157,255,.45);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:middle;white-space:nowrap}
+  border:1px solid rgba(168,85,247,.45);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:middle;white-space:nowrap}
 
 /* library rows are not selectable, they carry their own start button */
 .lib-list{display:flex;flex-direction:column;gap:8px;max-height:54vh;max-height:min(54vh,470px);overflow-y:auto;
-  scrollbar-width:thin;scrollbar-color:rgba(47,157,255,.35) transparent}
+  scrollbar-width:thin;scrollbar-color:rgba(168,85,247,.35) transparent}
 /* A scrolling column must not shrink its rows: the console's WebKit squeezes
    flex children below their content instead of letting the box scroll - the
    pictures then stick out of their rows as soon as the list outgrows it. */
 .lib-list > *,.q-list > *{flex:none}
 .lib-list::-webkit-scrollbar{width:8px}
-.lib-list::-webkit-scrollbar-thumb{background:rgba(47,157,255,.3);border-radius:4px}
+.lib-list::-webkit-scrollbar-thumb{background:rgba(168,85,247,.3);border-radius:4px}
 .tile.lib{cursor:default}
 .tile.lib:hover{border-color:var(--line-soft);transform:none}
 .libsearch{
   display:block;width:100%;max-width:none;margin-bottom:9px;font-size:13px;
   font-family:var(--display);letter-spacing:.02em
 }
+.libbar{display:flex;align-items:center;margin-bottom:9px}
+.libbar .libsearch{flex:1 1 0;width:auto;max-width:none;min-width:0;margin:0 8px 0 0}
+.libbar .seg{margin-left:auto}
+.lib-none{padding:14px 4px;color:var(--ink-faint);font-size:13px}
 .libsearch::placeholder{color:var(--ink-faint)}
 .running-badge{
   font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;
@@ -116,19 +153,19 @@ main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;a
   background:var(--panel-2);color:inherit;font:inherit;cursor:pointer;width:100%;
   transition:border-color .16s,transform .16s,background .16s;
 }
-.tile:hover{border-color:rgba(47,157,255,.45);transform:translateY(-1px)}
+.tile:hover{border-color:rgba(168,85,247,.45);transform:translateY(-1px)}
 .tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tile[aria-pressed="true"]{
-  border-color:var(--accent);background:linear-gradient(180deg,rgba(47,157,255,.16),rgba(47,157,255,.05));
-  box-shadow:0 0 0 1px rgba(47,157,255,.4),0 8px 26px -16px rgba(47,157,255,.9)
+  border-color:var(--accent);background:linear-gradient(180deg,rgba(168,85,247,.16),rgba(168,85,247,.05));
+  box-shadow:0 0 0 1px rgba(168,85,247,.4),0 8px 26px -16px rgba(168,85,247,.9)
 }
 .tile[aria-pressed="true"]::after{
   content:"";position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;
-  background:var(--accent);box-shadow:0 0 10px 2px rgba(47,157,255,.8)
+  background:var(--accent);box-shadow:0 0 10px 2px rgba(168,85,247,.8)
 }
 .ico{
   width:54px;height:54px;flex:none;border-radius:7px;object-fit:cover;
-  border:1px solid var(--line);background:#0a0e14;display:grid;place-items:center;
+  border:1px solid var(--line);background:#100a14;display:grid;place-items:center;
   font-family:var(--mono);font-size:13px;color:var(--ink-faint);overflow:hidden
 }
 .meta{display:block;min-width:0;flex:1;overflow:hidden}
@@ -154,12 +191,12 @@ main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;a
 .tag.inst{color:var(--amber);border-style:dashed}
 .tag.part{color:var(--ink-dim);border-style:dashed}
 .tag.all{color:var(--ink-faint);margin-right:0}
-.tag.all.on{color:var(--ink);background:rgba(47,157,255,.22);border-color:var(--accent)}
+.tag.all.on{color:var(--ink);background:rgba(168,85,247,.22);border-color:var(--accent)}
 button.tag{font:inherit;font-family:var(--mono);font-size:9px;letter-spacing:.1em;background:none;cursor:pointer;line-height:inherit}
 button.tag:hover{background:rgba(255,255,255,.07)}
 button.tag:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.q-state.disc{color:var(--violet);border-color:rgba(183,156,255,.55)}
-.q-row.waiting_disc{border-color:rgba(183,156,255,.6);background:linear-gradient(180deg,rgba(183,156,255,.13),rgba(183,156,255,.04))}
+.q-state.disc{color:var(--violet);border-color:rgba(77,208,225,.55)}
+.q-row.waiting_disc{border-color:rgba(77,208,225,.6);background:linear-gradient(180deg,rgba(77,208,225,.13),rgba(77,208,225,.04))}
 
 /* ---------------- running title ---------------- */
 #apps{padding-bottom:0}
@@ -168,17 +205,17 @@ button.tag:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   background:var(--panel-2);margin-bottom:10px;transition:border-color .16s,box-shadow .16s
 }
 .hero:last-child{margin-bottom:0}
-.hero:hover{border-color:rgba(47,157,255,.55)}
+.hero:hover{border-color:rgba(168,85,247,.55)}
 .hero:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.hero[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 1px rgba(47,157,255,.45),0 10px 30px -18px rgba(47,157,255,.9)}
+.hero[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 1px rgba(168,85,247,.45),0 10px 30px -18px rgba(168,85,247,.9)}
 .hero-art{
   position:relative;display:flex;align-items:center;gap:14px;min-height:118px;padding:14px;
-  background:#0a0e14 center/cover no-repeat
+  background:#100a14 center/cover no-repeat
 }
 /* keeps the title readable on any key art */
 .hero-art::before{
   content:"";position:absolute;top:0;right:0;bottom:0;left:0;
-  background:linear-gradient(90deg,rgba(7,9,13,.94) 0%,rgba(7,9,13,.8) 50%,rgba(7,9,13,.35) 100%)
+  background:linear-gradient(90deg,rgba(11,7,16,.94) 0%,rgba(11,7,16,.8) 50%,rgba(11,7,16,.35) 100%)
 }
 .hero-art > *{position:relative}
 .hero .ico{width:84px;height:84px;border-radius:10px;box-shadow:0 8px 22px -10px #000}
@@ -208,15 +245,15 @@ button.tag:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 /* ---------------- queue ---------------- */
 .lib-acts{display:flex;gap:6px;align-items:center;flex:none}
 .q-list{display:flex;flex-direction:column;gap:7px;max-height:46vh;max-height:min(46vh,380px);overflow-y:auto;
-  scrollbar-width:thin;scrollbar-color:rgba(47,157,255,.35) transparent}
+  scrollbar-width:thin;scrollbar-color:rgba(168,85,247,.35) transparent}
 .q-row{
   display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line-soft);
   border-radius:9px;background:var(--panel-2)
 }
-.q-row.cur{border-color:rgba(47,157,255,.6);background:linear-gradient(180deg,rgba(47,157,255,.13),rgba(47,157,255,.04))}
+.q-row.cur{border-color:rgba(168,85,247,.6);background:linear-gradient(180deg,rgba(168,85,247,.13),rgba(168,85,247,.04))}
 .q-pos{
   font-family:var(--mono);font-size:11px;color:var(--accent);width:20px;height:20px;flex:none;
-  border:1px solid rgba(47,157,255,.35);border-radius:50%;display:grid;place-items:center
+  border:1px solid rgba(168,85,247,.35);border-radius:50%;display:grid;place-items:center
 }
 .q-row .meta .name{font-size:14px}
 .q-msg{display:block;font-size:11.5px;color:var(--ink-faint);line-height:1.35;margin-top:2px;white-space:normal}
@@ -225,7 +262,7 @@ button.tag:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;flex:none;
   border:1px solid var(--line);border-radius:4px;padding:3px 7px;color:var(--ink-dim);white-space:nowrap
 }
-.q-state.live{color:var(--accent);border-color:rgba(47,157,255,.5)}
+.q-state.live{color:var(--accent);border-color:rgba(168,85,247,.5)}
 .q-state.done{color:var(--green);border-color:rgba(51,209,127,.45)}
 .q-state.failed{color:var(--red);border-color:rgba(255,77,94,.5)}
 .q-btn{
@@ -239,7 +276,7 @@ button.tag:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .q-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .q-item{border:1px solid var(--line-soft);border-radius:9px;background:var(--panel-2)}
 .q-item > .q-row{border:0;background:none}
-.q-item.open{border-color:rgba(47,157,255,.45)}
+.q-item.open{border-color:rgba(168,85,247,.45)}
 .q-set{border-top:1px solid var(--line-soft);padding:2px 12px 10px}
 .q-set .row{padding:8px 0}
 .q-set .label{font-size:13.5px}
@@ -262,10 +299,10 @@ button.tag:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   transition:border-color .16s,background .16s;margin-bottom:8px
 }
 .drive:last-child{margin-bottom:0}
-.drive:hover{border-color:rgba(47,157,255,.45)}
+.drive:hover{border-color:rgba(168,85,247,.45)}
 .drive:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .drive[aria-pressed="true"]{
-  border-color:var(--accent);background:linear-gradient(180deg,rgba(47,157,255,.14),rgba(47,157,255,.04))
+  border-color:var(--accent);background:linear-gradient(180deg,rgba(168,85,247,.14),rgba(168,85,247,.04))
 }
 .drive[disabled]{opacity:.42;cursor:not-allowed}
 .drive-top{display:flex;align-items:baseline;gap:8px}
@@ -297,11 +334,11 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
   font-variant-numeric:tabular-nums
 }
 .pct small{font-size:18px;color:var(--ink-faint);margin-left:2px}
-.pbar{height:9px;border-radius:5px;background:#0b1119;border:1px solid var(--line-soft);overflow:hidden;margin:12px 0 10px}
+.pbar{height:9px;border-radius:5px;background:#130b19;border:1px solid var(--line-soft);overflow:hidden;margin:12px 0 10px}
 .pbar i{
   display:block;height:100%;width:0;
   background:linear-gradient(90deg,var(--accent-deep),var(--accent));
-  box-shadow:0 0 16px rgba(47,157,255,.6);
+  box-shadow:0 0 16px rgba(168,85,247,.6);
   transition:width .6s cubic-bezier(.3,.8,.4,1);position:relative;overflow:hidden
 }
 .pbar i::after{
@@ -349,7 +386,7 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
   <header>
     <div class="brand">
       <div class="mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#2f9dff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#a855f7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3v10"/><path d="M8.5 9.5 12 13l3.5-3.5"/>
           <path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/>
         </svg>
@@ -393,10 +430,10 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
         <div class="head"><h2>Transfer</h2><span class="spacer"></span><span class="num" id="jobstage">idle</span></div>
         <div class="body">
           <div id="progress-live">
-            <div class="pct"><span id="pctnum">0</span><small>%</small></div>
+            <div class="pct"><span id="pctnum">0</span><small id="pctsign">%</small></div>
             <div class="pbar"><i id="pbar"></i></div>
             <div class="stats">
-              <div class="stat"><div class="k">Copied</div><div class="v" id="s-copied">—</div></div>
+              <div class="stat"><div class="k" id="k-copied">Copied</div><div class="v" id="s-copied">—</div></div>
               <div class="stat"><div class="k">Total</div><div class="v" id="s-total">—</div></div>
               <div class="stat"><div class="k">Speed</div><div class="v" id="s-speed">—</div></div>
               <div class="stat"><div class="k">Elapsed</div><div class="v" id="s-elapsed">—</div></div>
@@ -632,7 +669,7 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
     <!-- @WHB:access@ -->
   </div>
 
-  <footer>PS5 APP DUMPER &middot; EchoStretch &middot; GPL-3.0 &middot;
+  <footer>PS5 APP DUMPER &middot; EchoStretch + zefie + Claude &middot; GPL-3.0 &middot;
     <!-- @WHB:foot@ -->
   </footer>
 </div>
@@ -938,6 +975,26 @@ function startDlcDump(btn, dir, names){
 /* ---------------- rendering: installed titles ---------------- */
 var libSig = null;
 
+/* Which console's titles the list shows - "", "ps4" or "ps5" - and what was
+   typed: both outlive the redraws, the first one a reload too. */
+var LIBKIND_KEY = "ps5-app-dumper.library-kind", libKind = "", libQuery = "";
+try { libKind = localStorage.getItem(LIBKIND_KEY) || ""; } catch(e){}
+if(libKind !== "ps4" && libKind !== "ps5") libKind = "";
+
+function filterLibrary(){
+  var box = $("library"), kind = box.querySelector("[data-kind]") ? libKind : "";
+  var q = document.getElementById("libfilter") ? libQuery.trim().toLowerCase() : "", shown = 0;
+  Array.prototype.forEach.call(box.querySelectorAll(".tile.lib"), function(row){
+    row.hidden = !!((q && row.getAttribute("data-search").indexOf(q) < 0) || (kind && row.getAttribute("data-platform") !== kind));
+    if(!row.hidden) shown++;
+  });
+  Array.prototype.forEach.call(box.querySelectorAll("[data-kind]"), function(el){
+    el.setAttribute("aria-pressed", String(el.getAttribute("data-kind") === kind));
+  });
+  var none = box.querySelector(".lib-none");
+  if(none) none.hidden = shown > 0;
+}
+
 function renderLibrary(){
   var box = $("library");
 
@@ -969,17 +1026,24 @@ function renderLibrary(){
     ? '<div class="banner" style="background:rgba(255,176,32,.1);border-color:rgba(255,176,32,.4);margin:0 0 10px">' +
       '<span>This console build cannot start titles from here — launch the game on the console, it then shows up at the top.</span></div>'
     : '';
-  html += list.length > 8
+  var ps4 = list.filter(function(t){ return t.isPs4; }).length, bar = "";
+  bar += list.length > 8
     ? '<input type="text" class="libsearch" id="libfilter" placeholder="Filter by name or title id" spellcheck="false" autocapitalize="off" autocomplete="off">'
     : '';
-  html += '<div class="lib-list">';
+  if(ps4 && ps4 < list.length)
+    bar += '<div class="seg" role="group" aria-label="Which titles are listed">' +
+      '<button type="button" data-kind="">All</button>' +
+      '<button type="button" data-kind="ps5">PS5 ' + (list.length - ps4) + '</button>' +
+      '<button type="button" data-kind="ps4">PS4 ' + ps4 + '</button></div>';
+  if(bar) html += '<div class="libbar">' + bar + '</div>';
+  html += '<div class="lib-none" hidden>No title fits this filter.</div><div class="lib-list">';
 
   list.forEach(function(t){
     var tag = t.isPs4 ? '<span class="tag ps4">PS4</span>' : '<span class="tag ps5">PS5</span>';
     var icon = t.hasIcon
       ? '<img class="ico" alt="" src="/api/libicon?title=' + encodeURIComponent(t.titleId) + '">'
       : '<div class="ico">' + esc(t.titleId.slice(0,4)) + '</div>';
-    html += '<div class="tile lib" data-search="' + esc((t.title + " " + t.titleId).toLowerCase()) + '">' + icon +
+    html += '<div class="tile lib" data-platform="' + (t.isPs4 ? "ps4" : "ps5") + '" data-search="' + esc((t.title + " " + t.titleId).toLowerCase()) + '">' + icon +
       '<span class="meta">' +
         '<span class="name">' + esc(t.title) + '</span>' +
         '<span class="id">' + tag + mediaTag(t.media, t.discIn) + mountTag(t.mountedFrom) + installTag(t) + addcontTag(t) + dumpedTag(t.titleId) + esc(t.titleId) +
@@ -1009,13 +1073,17 @@ function renderLibrary(){
 
   var filter = document.getElementById("libfilter");
   if(filter){
-    filter.addEventListener("input", function(){
-      var q = filter.value.trim().toLowerCase();
-      Array.prototype.forEach.call(box.querySelectorAll(".tile.lib"), function(row){
-        row.hidden = q && row.getAttribute("data-search").indexOf(q) < 0;
-      });
-    });
+    filter.value = libQuery;
+    filter.addEventListener("input", function(){ libQuery = filter.value; filterLibrary(); });
   }
+  Array.prototype.forEach.call(box.querySelectorAll("[data-kind]"), function(el){
+    el.addEventListener("click", function(){
+      libKind = el.getAttribute("data-kind");
+      try { localStorage.setItem(LIBKIND_KEY, libKind); } catch(e){}
+      filterLibrary();
+    });
+  });
+  filterLibrary();
 }
 
 function loadLibrary(){
@@ -1270,7 +1338,7 @@ var presenceFor = null, presenceTimer;
 function presenceTag(titleId){
   var p = state.presence && state.presence[titleId];
   return p === "present"    ? '<span class="tag there" title="A finished dump of this title is on the drive">DUMPED</span>'
-       : p === "incomplete" ? '<span class="tag cut" title="An unfinished dump of this title is on the drive - it is removed and done again">UNFINISHED</span>' : "";
+       : p === "incomplete" ? '<span class="tag cut" title="An unfinished dump of this title is on the drive - it is resumed if only executables are missing, else removed and done again">UNFINISHED</span>' : "";
 }
 
 function presentCount(){
@@ -1429,6 +1497,8 @@ function queuePhase(item){
   /* a stop or skip is under way - the percentage would say the opposite */
   if(item.state === "dumping" && jobStopping()) return "stopping…";
 
+  if(item.state === "dumping" && state.job && state.job.step)
+    return state.job.step.total ? "decrypting " + stepPct(state.job.step) + "%" : "decrypting";
   if(item.state === "dumping" && state.job && state.job.totalBytes)
     return label + " " + Math.min(100, Math.floor(state.job.copiedBytes / state.job.totalBytes * 100)) + "%";
   if((item.state === "launching" || item.state === "settling") && wait > 0)
@@ -1468,6 +1538,8 @@ function startQueue(){
     piece += (piece ? "," : "") + item;
   });
   if(piece) request["q" + n] = piece;
+  var count = state.queue.length;
+  var discs = state.queue.filter(function(q){ return q.media === "disc"; }).length;
   post("/api/queue/start", request).then(function(){
     state.queue = [];
     state.queueOpen = null;
@@ -1475,8 +1547,8 @@ function startQueue(){
     whb.busy = true;
     $("logbox").innerHTML = "";
     state.samples = [];
-    toast("Queue started: " + ids.length + " titles" +
-          (discs.length > 1 ? " - it waits whenever a disc has to be swapped" : ""), "ok");
+    toast("Queue started: " + count + (count === 1 ? " title" : " titles") +
+          (discs > 1 ? " - it waits whenever a disc has to be swapped" : ""), "ok");
     pollStatus();
   }).catch(function(e){
     toast(e.message, "bad");
@@ -1843,7 +1915,7 @@ function updateAction(){
     return;
   }
 
-  if(!go.classList.contains("arm")) go.textContent = "Start dump";
+  if(!go.classList.contains("arm")) go.textContent = resumable(app) ? "Resume dump" : "Start dump";
 
   var ready = !!(app && state.target) && !(app && installing(app));
   go.disabled = !ready;
@@ -1884,6 +1956,27 @@ function speed(job){
   return dt > 0.5 ? (b.bytes - a.bytes) / dt : 0;
 }
 
+function stepPct(st){ return Math.min(100, Math.floor(st.done / st.total * 100)); }
+
+/* After the copy the same area counts files: loading, decrypting, checking. */
+function renderStep(job){
+  var st = job.step, known = st.total > 0, now = job.now || Date.now()/1000;
+  $("k-copied").textContent = "Done";
+  $("pctnum").textContent = known ? stepPct(st) : "…";
+  $("pctsign").textContent = known ? "%" : "";
+  $("pbar").style.width = (known ? stepPct(st) : 100) + "%";
+  $("s-copied").textContent = known ? st.done.toLocaleString() + (st.done === 1 ? " file" : " files") : "—";
+  $("s-total").textContent = known ? st.total.toLocaleString() + (st.total === 1 ? " file" : " files") : "—";
+  var took = st.started ? now - st.started : 0;
+  var rate = known && took > 2 ? st.done / took : 0;
+  $("s-speed").textContent = rate >= 1 ? Math.round(rate).toLocaleString() + " files/s" : "—";
+  $("s-elapsed").textContent = clock(job.started ? now - job.started : 0);
+  /* a handful of files says nothing: the biggest one comes last */
+  $("s-eta").textContent = rate > 0 && st.total >= 500 ? clock((st.total - st.done) / rate) : "—";
+  $("s-file").textContent = "";
+  $("s-file").setAttribute("title", "");
+}
+
 function renderJob(job){
   var box = $("progress"), live = $("progress-live"), verdict = $("verdict");
   var active = job.state === "running" || job.state === "preparing";
@@ -1896,6 +1989,9 @@ function renderJob(job){
   if(active){
     live.style.display = "";
     verdict.style.display = "none";
+    if(job.step){ renderStep(job); return; }
+    $("k-copied").textContent = "Copied";
+    $("pctsign").textContent = "%";
 
     /* whole percent, rounded down - the same figure the log line carries */
     var pct = job.totalBytes ? Math.min(100, job.copiedBytes / job.totalBytes * 100) : 0;
@@ -1907,14 +2003,12 @@ function renderJob(job){
     var rate = speed(job);
     $("s-speed").textContent = rate > 0 ? (rate / 1048576).toFixed(1) + " MB/s" : "—";
 
-    /* Elapsed and remaining go by the console's clock and its average since
-       the copy began, as the log does; "Speed" stays the momentary rate. */
+    /* Elapsed and remaining go by the console's clock and its own estimate,
+       the one in the log; "Speed" stays the momentary rate. */
     var now = job.now || Date.now()/1000;
     $("s-elapsed").textContent = clock(job.started ? now - job.started : 0);
-    var copyFor = job.copyStarted ? now - job.copyStarted : 0;
-    var avg = copyFor > 0 ? job.copiedBytes / copyFor : 0;
-    $("s-eta").textContent = (avg > 0 && job.totalBytes > job.copiedBytes)
-      ? clock((job.totalBytes - job.copiedBytes) / avg) : "—";
+    $("s-eta").textContent = (job.eta >= 0 && job.totalBytes > job.copiedBytes)
+      ? clock(job.eta) : "—";
 
     var f = job.currentFile || "";
     $("s-file").textContent = f ? f : "";
@@ -1926,7 +2020,8 @@ function renderJob(job){
 
     var kind = job.state === "done" ? "ok" : job.state === "aborted" ? "warn" : "bad";
     var head = job.state === "done" ? "Dump complete"
-             : job.state === "aborted" ? "Stopped" : "Dump failed";
+             : job.state === "aborted" ? "Stopped"
+             : /^INCOMPLETE/.test(job.message || "") ? "Dump INCOMPLETE" : "Dump failed";
     var took = job.finished && job.started ? " · " + clock(job.finished - job.started) : "";
     verdict.className = "verdict " + kind;
     verdict.innerHTML = "<div><b>" + head + took + "</b>" + esc(job.message || "") + "</div>";
@@ -2033,7 +2128,7 @@ function start(){
     state.job = d.job;
     renderJob(d.job);
     updateAction();
-    toast("Dumping " + app.title, "ok");
+    toast((resumable(app) ? "Resuming " : "Dumping ") + app.title, "ok");
   }).catch(function(e){
     if(e.body && e.body.exists){
       /* a finished dump of this title is there - replacing it is a decision */
@@ -2053,6 +2148,13 @@ var overwriteArm;
 /* ---------------- dumps that were cut short ---------------- */
 var cutSig = null, cutArm;
 
+/* all files are there, only some executables are still encrypted */
+function resumable(app){
+  return !!app && (state.incomplete || []).some(function(c){
+    return c.resumable && c.mount === state.target && c.titleId === app.titleId;
+  });
+}
+
 function renderIncomplete(){
   var box = $("incomplete"), list = state.incomplete || [];
   var sig = list.map(function(c){ return c.mount + "/" + c.folder + c.state; }).join("~") + "#" + whb.busy;
@@ -2064,7 +2166,7 @@ function renderIncomplete(){
 
   box.innerHTML = '<div class="cut-head">Unfinished dumps</div>' + list.map(function(c, i){
     return '<div class="cut-row"><span class="meta"><span class="name">' + esc(c.title) + '</span>' +
-      '<span class="id">' + esc(c.dest + "/" + c.folder) + " &middot; " + esc(c.state === "running" ? "interrupted" : c.state) + '</span></span>' +
+      '<span class="id">' + esc(c.dest + "/" + c.folder) + " &middot; " + esc(c.state === "running" ? "interrupted" : c.state) + (c.resumable ? " - start its dump again to resume" : "") + '</span></span>' +
       '<button type="button" class="mini" data-cut="' + i + '"' + (whb.busy ? " disabled" : "") + '>Delete</button></div>';
   }).join("");
 
@@ -2269,7 +2371,8 @@ function dumpTags(d){
   return (d.titleId.indexOf("CUSA") === 0 ? '<span class="tag ps4">PS4</span>' : '<span class="tag ps5">PS5</span>') +
     (/-patch0$/.test(d.folder) ? '<span class="tag pkg" title="The update of this game - its base game is a folder of its own, ending in -app0">PATCH</span>' : "") +
     (/-ac$/.test(d.folder) ? '<span class="tag pkg" title="Additional content of this game, dumped from its own package mount">DLC</span>' : "") +
-    (d.state && d.state !== "done" ? '<span class="tag cut" title="This dump was not finished">UNFINISHED</span>' : "") +
+    (d.state && d.state !== "done" ? '<span class="tag cut" title="This dump was not finished, or parts of it are missing or still encrypted">' +
+      (d.state === "incomplete" ? "INCOMPLETE" : "UNFINISHED") + '</span>' : "") +
     (d.fself === 1 ? '<span class="tag pkg" title="The executables are FSELF files">FSELF</span>' : "") +
     (d.inUse ? mountTag(dumpPath(d)) : "");
 }
@@ -2526,6 +2629,8 @@ whb.app = {
   views: { "#settings": "view-settings", "#dumps": "view-dumps" }, settingsView: "view-settings",
   onView: function(page){ if(page === "view-dumps") loadDumps(); },
   onOnline: function(){ loadDevices(); loadLibrary(); },
+  /* the kit takes "INCOMPLETE" for "complete" and shows it green */
+  onLog: function(el, line){ if(/incomplete|still encrypted|^not verified/i.test(line)) el.className = /^not verified/i.test(line) ? "a" : "e"; },
   onStatus: onStatus,
   onConfig: applyConfig
 };

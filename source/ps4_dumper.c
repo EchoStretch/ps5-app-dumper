@@ -14,6 +14,7 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#include "gpudec.h"
 #include "pfs.h"
 #include <stdio.h>
 #include <string.h>
@@ -75,6 +76,13 @@ static void copy_meta_file(const char *tmpl, const char *title_id,
     const char *fname = strrchr(tmpl, '/');
     fname = fname ? fname + 1 : tmpl;
     snprintf(dst, sizeof(dst), "%s/sce_sys/%s", dst_base, fname);
+
+    if (!file_exists(src)) {        /* titles on USB extended storage have theirs elsewhere */
+        char ext[256];
+        snprintf(ext, sizeof(ext), "external/%s", title_id);
+        snprintf(src, sizeof(src), tmpl, ext);
+        if (!file_exists(src)) snprintf(src, sizeof(src), tmpl, title_id);
+    }
 
     if (fs_copy_file(src, dst) == 0) {
         write_log(logpath, "Copied meta: %s", dst);
@@ -139,7 +147,8 @@ static int decrypt_if_needed(const char *sandbox_root, const char *title_id,
                              int do_decrypt, int do_elf2fself, int do_backport,
                              const char *logpath)
 {
-    if (!do_decrypt) return 0;
+    /* with the GPU method the job does it, once everything is copied */
+    if (!do_decrypt || gpudec_available()) return 0;
     /* no point in decrypting a dump the user just gave up on */
     if (abort_requested()) return 0;
 
@@ -253,6 +262,7 @@ int dump_ps4_cusa_app_real(
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found app PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
             extract_pfs_image(pfs_path, dst_app, "app", logpath);
+            if (copy_stalled) return -1;
         } else {
             write_log(logpath, "No app PFS found: %s", pfs_path);
         }
@@ -295,6 +305,7 @@ int dump_ps4_cusa_app_real(
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found patch PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
             extract_pfs_image(pfs_path, dst_pat, "patch", logpath);
+            if (copy_stalled) return -1;
         } else {
             write_log(logpath, "No patch PFS found: %s", pfs_path);
         }
@@ -376,12 +387,20 @@ int dump_ps4_cusa_app(
     int do_backport
 )
 {
-    int split = 0;
-    if (app_folder && app_folder[0])   split |= 1;
-    if (patch_folder && patch_folder[0]) split |= 2;
+    /* The layout is the configured one: dump_job.c and dump_store.c look for
+       the folders it names. Only a half the title does not have is left out. */
+    int have = 0;
+    if (app_folder && app_folder[0])   have |= 1;
+    if (patch_folder && patch_folder[0]) have |= 2;
 
     int old_split = g_split_mode;
-    g_split_mode = split;
+    if (old_split && !(old_split & have)) {
+        write_log(g_log_path, "ERROR: split=%d asks for the %s alone, and %s has none",
+                  old_split, old_split == 2 ? "update" : "game", app_folder ? app_folder : "this title");
+        printf_notification("Nothing to dump:\nthis game has no %s installed.", old_split == 2 ? "update" : "base game");
+        return -1;
+    }
+    g_split_mode = old_split & have;    /* 0, all in one folder, stays 0 */
 
     int ret = dump_ps4_cusa_app_real(title_id, app_folder, patch_folder, usb_path,
                                      do_decrypt, do_elf2fself, do_backport);

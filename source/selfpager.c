@@ -63,7 +63,26 @@ static intptr_t selfpagerops_addr = 0;
 static const int pagertab_vnodepagerops_index = 2;
 static const int pagertab_selfpagerops_index = 7;
 
+static int is_kernel_ptr(intptr_t p) {
+    return ((uint64_t)p >> 48) == 0xffff;
+}
+
+/* From 14.00 on, reading the code of a game's SELF takes the whole console
+   down, although it maps and pages in fine (seen on 14.10). Nothing the kernel
+   tells beforehand gives such a page away, so none of it is tried there.
+   SELFPAGER_ALLOW_14XX is for tests on a console that may be lost. */
+int selfpager_blocked(void) {
+#ifdef SELFPAGER_ALLOW_14XX
+    return 0;
+#else
+    return (kernel_get_fw_version() >> 16) >= 0x1400;
+#endif
+}
+
 static int init() {
+    if (selfpager_blocked()) {
+        return ENOSYS;
+    }
     if (pagertab_addr != 0) {
         return 0;
     }
@@ -193,12 +212,35 @@ static int init() {
     case 0x1360:
       pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE03910;
       break;
+
+    case 0x1400:
+    case 0x1410:
+    case 0x1420:
+    case 0x1422:
+    case 0x1423:
+    case 0x1440:
+      pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE13E00;
+      break;
       
     default:
         return ENOSYS;
     }
     vnodepagerops_addr = kernel_getlong(pagertab_addr + pagertab_vnodepagerops_index * 8);
     selfpagerops_addr = kernel_getlong(pagertab_addr + pagertab_selfpagerops_index * 8);
+
+    write_log(g_log_path, "Self pager: fw %x, table data+0x%lx, vnode ops data+0x%lx, self ops data+0x%lx",
+              fwver, (unsigned long)(pagertab_addr - KERNEL_ADDRESS_DATA_BASE),
+              (unsigned long)(vnodepagerops_addr - KERNEL_ADDRESS_DATA_BASE),
+              (unsigned long)(selfpagerops_addr - KERNEL_ADDRESS_DATA_BASE));
+
+    /* Writing through a wrong table takes the console down. Equal entries
+       mean an earlier run died before it could put the vnode entry back. */
+    if (!is_kernel_ptr(vnodepagerops_addr) || !is_kernel_ptr(selfpagerops_addr) ||
+        vnodepagerops_addr == selfpagerops_addr) {
+        write_log(g_log_path, "Self pager: the pager table does not look right, not touching it");
+        pagertab_addr = 0;   /* or the next call would take it as resolved */
+        return ENOSYS;
+    }
 
     return 0;
 }
@@ -211,10 +253,21 @@ void *mmap_self(void *addr, size_t len, int prot, int flags, int fd, off_t offse
     }
 
     // make vnode pagerops point to selfpagerops
-    kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), selfpagerops_addr);
-    void *res = mmap(addr, len, prot, flags, fd, offset);
-    // restore vnode pagerops
-    kernel_setlong(pagertab_addr + (pagertab_vnodepagerops_index * 8), vnodepagerops_addr);
+    intptr_t entry = pagertab_addr + (pagertab_vnodepagerops_index * 8);
+    void *res = MAP_FAILED;
+    int err = EIO;
+    if (kernel_setlong(entry, selfpagerops_addr) == 0) {
+        res = mmap(addr, len, prot, flags, fd, offset);
+        err = errno;
+    }
+    // restore vnode pagerops, also after a failed write: every file mapping
+    // on the console goes through this entry
+    int restored = 0;
+    for (int i = 0; i < 5 && !restored; i++)
+        restored = kernel_setlong(entry, vnodepagerops_addr) == 0;
+    if (!restored)
+        write_log(g_log_path, "Self pager: could not restore the vnode pager, restart the console");
+    errno = err;
     return res;
 }
 
@@ -318,6 +371,11 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
         if ((phdr->p_type != PT_LOAD && phdr->p_type != PT_SCE_DYNLIBDATA && phdr->p_type != PT_SCE_RELRO && phdr->p_type != PT_SCE_COMMENT) || phdr->p_filesz == 0) {
             continue;
         }
+        /* write_log syncs every line: after a panic the last one on the drive
+           names the step that caused it */
+        write_log(g_log_path, "  segment %d: type 0x%x vaddr 0x%lx filesz 0x%lx align 0x%lx - map", i,
+                  (unsigned)phdr->p_type, (unsigned long)phdr->p_vaddr,
+                  (unsigned long)phdr->p_filesz, (unsigned long)phdr->p_align);
         void *mapped_segment = map_self_segment(input_file_fd, phdr, i);
         if (mapped_segment == MAP_FAILED) {
             if (errno == ENOSYS) {
@@ -334,6 +392,7 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
             return DECRYPT_ERROR_INTERNAL;
         }
 
+        write_log(g_log_path, "  segment %d: page in", i);
         if (mlock(mapped_segment, phdr->p_filesz)) {
             if (g_enable_logging && g_log_path[0]) {
                 write_log(g_log_path, "Failed to decrypt segment data | segment %d\n", i);
@@ -345,6 +404,7 @@ int decrypt_self(int input_file_fd, char **out_data, uint64_t *out_size) {
 
         memcpy((uint8_t *)out_buf + phdr->p_offset, mapped_segment, phdr->p_filesz);
 
+        write_log(g_log_path, "  segment %d: unmap", i);
         munmap(mapped_segment, phdr->p_filesz);
     }
 

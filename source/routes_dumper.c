@@ -29,6 +29,7 @@ along with this program; see the file COPYING. If not, see
 #include "dump_job.h"
 #include "dump_queue.h"
 #include "dump_store.h"
+#include "gpudec.h"
 #include "dump_library.h"
 #include "shadowmount.h"
 #include "utils.h"
@@ -51,12 +52,15 @@ static void json_job(sb_t *sb, const job_status_t *job)
     sb_json_str(sb, job->current_file);
     sb_puts(sb, ",\"message\":");
     sb_json_str(sb, job->message);
+    if (job->step)
+        sb_printf(sb, ",\"step\":{\"done\":%d,\"total\":%d,\"started\":%lld}",
+                  job->step_done, job->step_total, (long long)job->step_started);
     sb_printf(sb, ",\"totalBytes\":%llu,\"copiedBytes\":%llu,"
-                  "\"started\":%lld,\"copyStarted\":%lld,\"finished\":%lld,\"now\":%lld}",
+                  "\"started\":%lld,\"copyStarted\":%lld,\"finished\":%lld,\"now\":%lld,\"eta\":%lld}",
               (unsigned long long)job->total_bytes,
               (unsigned long long)job->copied_bytes,
               (long long)job->started, (long long)job->copy_started,
-              (long long)job->finished, (long long)time(NULL));
+              (long long)job->finished, (long long)time(NULL), job->eta);
 }
 
 static void json_queue(sb_t *sb, const queue_status_t *q)
@@ -219,7 +223,10 @@ static void handle_devices(whb_req_t *req)
             sb_json_str(&sb, cut[k].title[0] ? cut[k].title : cut[k].title_id);
             sb_puts(&sb, ",\"state\":");
             sb_json_str(&sb, cut[k].state);
-            sb_puts(&sb, "}");
+            char folders[DUMP_FOLDERS_MAX][64];
+            sb_printf(&sb, ",\"resumable\":%s}", gpudec_available() && cfg_now.enable_decrypter &&
+                      dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders)
+                      ? "true" : "false");
         }
     }
     free(cut);

@@ -46,7 +46,7 @@ void sha256_transform(SHA256_CTX *ctx, const uint8_t data[])
 	uint32_t a, b, c, d, e, f, g, h, i, j, t1, t2, m[64];
 
 	for (i = 0, j = 0; i < 16; ++i, j += 4)
-		m[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | (data[j + 3]);
+		m[i] = ((uint32_t)data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | (data[j + 3]);
 	for ( ; i < 64; ++i)
 		m[i] = SIG1(m[i - 2]) + m[i - 7] + SIG0(m[i - 15]) + m[i - 16];
 
@@ -96,13 +96,84 @@ void sha256_init(SHA256_CTX *ctx)
 	ctx->state[7] = 0x5be0cd19;
 }
 
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>
+
+/* The processor's own SHA instructions (PS4 no, PS5 yes): several times the
+   speed, so hashing keeps up with the copy it runs beside. */
+__attribute__((target("sha,sse4.1,ssse3")))
+static void blocks_ni(uint32_t state[8], const uint8_t *p, size_t n)
+{
+	const __m128i swap = _mm_set_epi64x(0x0c0d0e0f08090a0bULL, 0x0405060700010203ULL);
+	__m128i t = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)&state[0]), 0xB1);
+	__m128i s1 = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i *)&state[4]), 0x1B);
+	__m128i s0 = _mm_alignr_epi8(t, s1, 8);
+	s1 = _mm_blend_epi16(s1, t, 0xF0);
+
+	for (; n; n--, p += 64) {
+		const __m128i was0 = s0, was1 = s1;
+		__m128i w[4];
+		for (int i = 0; i < 16; i++) {
+			__m128i m;
+			if (i < 4)
+				m = w[i] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(p + 16 * i)), swap);
+			else {
+				m = _mm_add_epi32(_mm_sha256msg1_epu32(w[i & 3], w[(i + 1) & 3]),
+				                  _mm_alignr_epi8(w[(i + 3) & 3], w[(i + 2) & 3], 4));
+				m = w[i & 3] = _mm_sha256msg2_epu32(m, w[(i + 3) & 3]);
+			}
+			m = _mm_add_epi32(m, _mm_loadu_si128((const __m128i *)&k[4 * i]));
+			s1 = _mm_sha256rnds2_epu32(s1, s0, m);
+			s0 = _mm_sha256rnds2_epu32(s0, s1, _mm_shuffle_epi32(m, 0x0E));
+		}
+		s0 = _mm_add_epi32(s0, was0);
+		s1 = _mm_add_epi32(s1, was1);
+	}
+
+	t = _mm_shuffle_epi32(s0, 0x1B);
+	s1 = _mm_shuffle_epi32(s1, 0xB1);
+	_mm_storeu_si128((__m128i *)&state[0], _mm_blend_epi16(t, s1, 0xF0));
+	_mm_storeu_si128((__m128i *)&state[4], _mm_alignr_epi8(s1, t, 8));
+}
+
+static int have_ni(void)
+{
+	static int known = -1;
+	int k = __atomic_load_n(&known, __ATOMIC_RELAXED);	/* several threads hash at once */
+	if (k < 0) {
+		unsigned a, b, c, d, b7 = 0;
+		int ok = __get_cpuid(1, &a, &b, &c, &d) && (c & (1u << 19)) && (c & (1u << 9));
+		if (ok && __get_cpuid_count(7, 0, &a, &b7, &c, &d)) ok = (b7 >> 29) & 1;
+		else ok = 0;
+		k = ok;
+		__atomic_store_n(&known, k, __ATOMIC_RELAXED);
+	}
+	return k;
+}
+#endif
+
 void sha256_update(SHA256_CTX *ctx, const uint8_t data[], size_t len)
 {
-	uint32_t i;
-
-	for (i = 0; i < len; ++i) {
-		ctx->data[ctx->datalen] = data[i];
-		ctx->datalen++;
+	while (len) {
+		if (!ctx->datalen && len >= 64) {
+			size_t n = len / 64;
+#if defined(__x86_64__) && !defined(SHA256_PLAIN)
+			if (have_ni()) blocks_ni(ctx->state, data, n);
+			else
+#endif
+			for (size_t i = 0; i < n; i++) sha256_transform(ctx, data + 64 * i);
+			ctx->bitlen += 512ULL * n;
+			data += 64 * n;
+			len -= 64 * n;
+			continue;
+		}
+		size_t n = 64 - ctx->datalen;
+		if (n > len) n = len;
+		memcpy(ctx->data + ctx->datalen, data, n);
+		ctx->datalen += n;
+		data += n;
+		len -= n;
 		if (ctx->datalen == 64) {
 			sha256_transform(ctx, ctx->data);
 			ctx->bitlen += 512;

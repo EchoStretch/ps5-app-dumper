@@ -13,6 +13,9 @@
 void *mmap_self(void *addr, size_t len, int prot, int flags, int fd, off_t offset);
 void *map_self_segment(int fd, Elf64_Phdr *phdr, int segment_index);
 
+// 1 on firmware where decrypting crashes the console; decrypt_self refuses there
+int selfpager_blocked(void);
+
 // these are the return values for decrypt_self
 #define DECRYPT_ERROR_IO -2
 #define DECRYPT_ERROR_INTERNAL -3

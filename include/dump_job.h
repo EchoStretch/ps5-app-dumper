@@ -40,12 +40,17 @@ typedef struct {
     char        dest[384];        /* folder the dump is written to     */
     char        stage[64];        /* coarse phase, e.g. "Copying"      */
     char        current_file[256];
+    int         step;             /* decrypting: progress is in files  */
+    int         step_done;
+    int         step_total;       /* 0 when it cannot be said          */
+    time_t      step_started;
     char        message[256];     /* result or error description       */
     uint64_t    total_bytes;
     uint64_t    copied_bytes;
     time_t      started;
     time_t      copy_started;     /* when bytes began to move, 0 before that */
     time_t      finished;
+    long long   eta;              /* seconds left to copy, -1 unknown */
 } job_status_t;
 
 #define JOB_ERR_EXISTS (-2)
@@ -57,8 +62,9 @@ void job_dest_path(const char *mount, const dumper_config_t *cfg, char *out, siz
    already running or the arguments do not resolve, with the reason placed
    in err (when given).
 
-   A dump of this title that was cut short is cleared away first - two
-   halves in one folder are worth nothing. A finished one, or a folder of
+   A dump of this title that was copied whole but has encrypted files left is
+   resumed, unless overwrite is set: only those are done. One that was cut short
+   is cleared away first - two halves in one folder are worth nothing. A finished one, or a folder of
    unknown origin, is only replaced with overwrite set; without it the call
    returns JOB_ERR_EXISTS and touches nothing. */
 int  job_start(const char *app_dir, const char *mount,

@@ -41,7 +41,7 @@ Before a dump starts, single or queued, its size is compared with the free space
 
 **Already dumped:** a title with a finished dump anywhere the *Dumps* page looks carries a **DUMPED** badge, one with only a dump that was cut short **UNFINISHED**; hover it for the folder.
 
-**Installing:** a title the console is still downloading shows **INSTALLING nn%** and cannot be dumped yet - a dump would have holes. Below 100 % for good is normal: the console only fetches the PlayGo chunks it wants (its languages and region), and such a title shows how many and is dumped as it is. Whether an install is still running is told by the install bitmap changing; the shell's PlayGo status is only trusted for which chunks are wanted, since it is not always updated after an install.
+**Installing:** a title the console is still downloading shows **INSTALLING nn%** and cannot be dumped yet - a dump would have holes. Below 100 % for good is normal: the console only fetches the PlayGo chunks it wants (its languages and region), and such a title shows how many and is dumped as it is. Files of chunks that were never fetched are left out, as reading them can hang the console; when it cannot be told which files those are, 14.10 refuses the dump. Whether an install is still running is told by the install bitmap changing; the shell's PlayGo status is only trusted for which chunks are wanted, since it is not always updated after an install.
 
 **DLC:** every title shows how many DLC are installed for it; hover the badge for their names and sizes. Most of them only unlock content that is in the game already - the console never mounts those, there is nothing to dump, and they keep working for a dump started on the same console. DLC with content of their own are mounted while the game runs and are dumped with it, each as a folder of its own next to the game's (`dump_dlc`, on by default). **Dump DLC** on the running game's card dumps them alone, next to a dump made before: with one it starts at once, with several (or one that is dumped already) a list on the card picks which; a picked DLC that is there already is replaced.
 
@@ -69,15 +69,22 @@ Before a dump starts, single or queued, its size is compared with the free space
 
   * Repository: [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 
-* A PS5 able to run payloads (Jailbroken 1.00 - 13.60).
+* A PS5 able to run payloads (Jailbroken 1.00 - 13.60). From 14.00 on, decrypting the usual way crashes the console. **14.00 - 14.40** have a method of their own (experimental: worked for PS5 and PS4 games on **14.00** and **14.10**, and for one PS5 game on **14.40**; the others are **untested** and may crash): it closes the game after the copy, and says when the PS5 has to be restarted. From 14.42 on, where it crashed the console in a test, files are copied but **executables stay encrypted**.
 
   * The web interface and what came with it - starting titles, the home-screen shortcut, replacing a running copy - have been tested on firmware **5.10** and **12.00**. They go through system services that differ between firmwares, so other versions may behave differently; the dump itself does not depend on them.
 
 * A USB drive formatted and mounted on the PS5 (the dumper writes files to the USB).
 
-* **elfldr.elf** — all delivery methods require `elfldr.elf` running on the PS5 to accept and execute incoming payloads. Download: [https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21)
+* **elfldr.elf** — all delivery methods require `elfldr.elf` running on the PS5 to accept and execute incoming payloads. Download: [https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21). On 14.xx use [v0.28](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.28) or newer.
 
 ---
+
+## Checking a copied dump
+Every dump gets a list of SHA-256 checksums next to its folder, `<folder>.sha256`, worked out from the game while it is copied. Copy it along with the dump, then check the copy on a computer with Python 3:
+
+    python3 tools/verify-dumps/verify-dumps.py FOLDER_WITH_DUMPS
+
+It reports files that are different, missing, still encrypted or could not be copied, and changes nothing. The dumper itself calls a dump with such files **INCOMPLETE**. On 14.00 - 14.40, when all files were copied and only executables are still encrypted, starting the dump again resumes it: just those are decrypted. A dump that was cut short while copying is removed and done again; anything else is only replaced after asking, and the queue skips it. An executable the log says **cannot be checked** is decrypted, but its original had debug data that games do not include, so the SHA-256 in its header can never match; that is no sign of a fault. **Not verified** means it does not match for no known reason. Dumps made without a list only get a quick check; `--make` writes a list from the files as they are, to check later copies against.
 
 ## Building
 
@@ -194,7 +201,7 @@ Every dump leaves a small `<folder>.dump-info.json` next to its folder: the titl
 | `ps4_backport_level` | `4` | PS4 SDK target, 1-6 |
 | `ps5_backport_level` | `1` | PS5 SDK target, 1-10 |
 | `enable_logging` | `1` | Write `logs/dumper.log` and one log per dump in the data folder |
-| `split` | `3` | PS4 layout: 0 none, 1 app, 2 patch, 3 both |
+| `split` | `3` | PS4 layout: 0 game and update merged into one folder, 1 game only, 2 update only, 3 both, each in a folder of its own |
 | `require_code` | `1` | Other devices need the code from the TV before they may change anything; can only be switched in the console's own browser |
 | `access_code`, `access_token` | made up | The six-digit code and what a device keeps after entering it. Delete both lines to lock every device out again and get a new code |
 
@@ -227,5 +234,8 @@ or from the toast of a build that let them in.
 * Project repository: [https://github.com/EchoStretch/ps5-app-dumper](https://github.com/EchoStretch/ps5-app-dumper)
 * PS5 Payload SDK (John Tornblom / pacbrew-repo): [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 * PS5-SELF-Pager ( By Idlesauce): [https://github.com/idlesauce/ps5-self-pager](https://github.com/idlesauce/ps5-self-pager)
+* 14.10 decryption, copy checksums and the dump checker: zefie, written with Claude
+* PS5 HW Probe ( By alexmi256): [https://github.com/alexmi256/ps5-hw-probe](https://github.com/alexmi256/ps5-hw-probe)
+* galberik-userland ( By mja00): [https://github.com/mja00/galberik-userland](https://github.com/mja00/galberik-userland)
 * PS4-App-Dumper ( By Alazif @ Scene-Collective): [https://github.com/Scene-Collective/ps4-app-dumper](https://github.com/Scene-Collective/ps4-app-dumper)
 ---

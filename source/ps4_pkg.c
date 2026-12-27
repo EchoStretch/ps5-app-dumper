@@ -24,6 +24,8 @@ along with this program; see the file COPYING. If not, see
 
 #include "ps4_pkg.h"
 #include "utils.h"
+#include "selflist.h"
+#include "sums.h"
 
 /* ------------------- Endian Swap ------------------- */
 static inline uint16_t bswap_16(uint16_t v) {
@@ -112,6 +114,30 @@ static void clean_entry_name(char *name)
     else if (strncmp(name, "mnt/usb0/", 9) == 0) memmove(name, name + 9, strlen(name + 9) + 1);
 
     if (name[0] == '/') memmove(name, name + 1, strlen(name));
+}
+
+/* Where a package keeps an entry of this type. Entries that are encrypted do
+   not count. Returns 0 when there is one. */
+int ps4_pkg_find(const char *pkgfn, uint32_t type, uint32_t *offset, uint32_t *size)
+{
+    struct cnt_pkg_main_header hdr;
+    struct cnt_pkg_table_entry e;
+    int ret = -1, fd = open(pkgfn, O_RDONLY);
+    if (fd < 0) return -1;
+    if (pread(fd, &hdr, sizeof(hdr), 0) == (ssize_t)sizeof(hdr) && hdr.magic == bswap_32(PS4_PKG_MAGIC)) {
+        const off_t table = bswap_32(hdr.file_table_offset);
+        const int n = bswap_16(hdr.table_entries_num);
+        for (int i = 0; ret && i < n && table + (off_t)((i + 1) * sizeof(e)) <= 0x10000; i++) {
+            if (pread(fd, &e, sizeof(e), table + (off_t)(i * sizeof(e))) != (ssize_t)sizeof(e)) break;
+            if (bswap_32(e.type) != type) continue;
+            *offset = bswap_32(e.offset);
+            *size = bswap_32(e.size);
+            if (*size && !(bswap_32(e.flags1) & 0x80000000u)) ret = 0;
+            break;
+        }
+    }
+    close(fd);
+    return ret;
 }
 
 /* ------------------- Main Extractor ------------------- */
@@ -216,7 +242,9 @@ int unpkg_ps4(const char *pkgfn, const char *tidpath) {
 
         int out = open(full, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (out != -1) {
-            write(out, buf, sz);
+            selflist_note(full, buf, sz);
+            if (write(out, buf, sz) == (ssize_t)sz) sums_add_buffer(full, buf, sz);
+            else sums_fail(full);
             close(out);
             extracted++;
             write_log(g_log_path, "unpkg: Extracted %s (%u bytes)", clean, sz);

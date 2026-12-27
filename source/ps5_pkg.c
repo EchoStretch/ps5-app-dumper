@@ -24,6 +24,8 @@ along with this program; see the file COPYING. If not, see
 
 #include "ps5_pkg.h"
 #include "utils.h"
+#include "selflist.h"
+#include "sums.h"
 
 #define SCAN_BUF_SIZE (4 * 1024 * 1024)            // 4MB Chunk Size
 #define FAST_TAIL_SIZE (500ULL * 1024 * 1024)      // 500MB Fallback Scan Window
@@ -383,7 +385,9 @@ int unpkg_ps5(const char *pkgfn, const char *tidpath)
         int outfd = open(full, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (outfd >= 0)
         {
-            write(outfd, buf_file, sz);
+            selflist_note(full, buf_file, sz);
+            if (write(outfd, buf_file, sz) == (ssize_t)sz) sums_add_buffer(full, buf_file, sz);
+            else sums_fail(full);
             close(outfd);
             extracted++;
             write_log(g_log_path, "Extracted directly: %s (%u bytes)", name, sz);
