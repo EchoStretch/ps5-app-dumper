@@ -29,6 +29,8 @@ along with this program; see the file COPYING. If not, see
 #include "gpudec.h"
 #include "playgo_skip.h"
 
+uint64_t dump_room;
+
 extern int decrypt_all(const char *src_game, const char *dst_game,
                        int do_elf2fself, int do_backport, int is_ps4);
 /* ps4_pkg.h shares its include guard and struct names with ps5_pkg.h */
@@ -120,6 +122,7 @@ int dump_ps5_ppsa_app(
     folder_files = files > skipped ? files - skipped : 0;
     write_log(logpath, "%zu files, %.1f GB", folder_files, folder_size_current / 1073741824.0);
     if (folder_size_current > playgo_skip_bytes()) folder_size_current -= playgo_skip_bytes();
+    if (dump_room && folder_size_current > dump_room) return DUMP_NO_ROOM;
     if (folder_size_current == 0) {
         write_log(logpath, "Warning: No files found in %s", src_game);
         return -1;

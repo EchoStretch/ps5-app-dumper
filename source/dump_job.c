@@ -354,7 +354,15 @@ static void *worker(void *arg)
     int on_console = strncmp(req->dest, storage_internal_root(), strlen(storage_internal_root())) == 0;
     uint64_t reserve = on_console ? INTERNAL_RESERVE : 0;
 
-    if (estimate && free_bytes(req->dest, &avail) == 0 && estimate + reserve > avail) {
+    /* Not all of the game is here: how much there is to copy is known once its
+       tables were read, so dump_ps5_ppsa_app() decides then. */
+    dump_room = 0;
+    const int known_space = estimate && free_bytes(req->dest, &avail) == 0;
+    const int installed = req->app.is_ps4 ? 100 : title_installed_percent(req->app.title_id);
+    if (known_space && installed >= 0 && installed < 100 && avail > reserve + dlc_bytes)
+        dump_room = avail - reserve - dlc_bytes;
+
+    if (known_space && !dump_room && estimate + reserve > avail) {
         write_log(g_log_path, "Web UI: %s needs %llu MB, %s has %llu MB free",
                   req->app.dir, (unsigned long long)(estimate >> 20),
                   req->dest, (unsigned long long)(avail >> 20));
@@ -449,6 +457,15 @@ static void *worker(void *arg)
         write_log(g_log_path, "STALLED: %s", current_copied);
         finish(JOB_FAILED, "The PS5 stopped answering while copying a file. Restart it now, from its own menu");
         printf_notification("Dump failed: a file could not be read.\nRestart the PS5 now.");
+    } else if (rc == DUMP_NO_ROOM) {
+        info.state = "failed";
+        const double needs = (folder_size_current + dlc_bytes) / 1073741824.0;
+        write_log(g_log_path, "Not enough space: the files that are here take %.1f GB, %.1f GB are free", needs, avail / 1073741824.0);
+        if (on_console)
+            finish(JOB_FAILED, "Not enough space on the console: the dump needs %.1f GB and %d GB have to "
+                               "stay free, but only %.1f GB are left", needs, (int)(INTERNAL_RESERVE >> 30), avail / 1073741824.0);
+        else
+            finish(JOB_FAILED, "Not enough space: the dump needs %.1f GB, the drive has %.1f GB free", needs, avail / 1073741824.0);
     } else if (rc == DUMP_PARTS_UNKNOWN) {
         info.state = "failed";
         finish(JOB_FAILED, "Parts of this game were never installed, usually other languages, and the dumper cannot tell "

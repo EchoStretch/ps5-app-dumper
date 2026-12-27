@@ -345,6 +345,7 @@ int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f
     return 0;
 }
 
+uint64_t dump_room;
 int dump_ps5_ppsa_app(const char *s, const char *dir, const char *dest, int a, int b, int c)
 { (void)s; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 
