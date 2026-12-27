@@ -415,7 +415,10 @@ static void *worker(void *arg)
     char note[240] = "";
     int undone = 0;     /* executables that are still encrypted or were damaged on the way */
     if (copy_stalled) rc = -1;
-    if (gpudec && rc == 0 && !abort_requested()) {
+    if (gpudec && rc == 0 && !abort_requested() && copy_failed_count)
+        /* it has to be dumped again anyway: no reason to close the game */
+        write_log(g_log_path, "Decryption skipped: %d files could not be copied", copy_failed_count);
+    else if (gpudec && rc == 0 && !abort_requested()) {
         gpudec_result_t dec;
         char why[96], dump[1024], patch[1024] = "";
         const int split = req->cfg.split;
@@ -482,7 +485,9 @@ static void *worker(void *arg)
         finish(JOB_FAILED, "Dump failed with code %d", rc);
     } else {
         /* anything but "done" shows as unfinished and is dumped again by the queue */
-        info.state = copy_failed_count || undone ? "incomplete" : "done";
+        /* "incomplete" can be resumed, which does the executables alone: a dump
+           that lacks files is not one of those */
+        info.state = copy_failed_count ? "failed" : undone ? "incomplete" : "done";
         if (copy_failed_count) {
             write_log(g_log_path, "INCOMPLETE: %d files could not be copied, see \"Copy FAILED\" above", copy_failed_count);
             printf_notification("Dump INCOMPLETE:\n%d files could not be copied, see the log.", copy_failed_count);

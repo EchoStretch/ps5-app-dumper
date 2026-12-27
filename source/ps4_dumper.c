@@ -125,6 +125,7 @@ static int extract_pfs_image(const char *pfs_path, const char *dst_dir,
         write_log(logpath, "ERROR: unpfs failed for %s: %s", type, pfs_path);
         progress_thread_run = 0;
         if (progress_thread) pthread_join(progress_thread, NULL);
+        progress_thread = 0;
         return -1;
     }
 

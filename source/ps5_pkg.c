@@ -386,11 +386,21 @@ int unpkg_ps5(const char *pkgfn, const char *tidpath)
         if (outfd >= 0)
         {
             selflist_note(full, buf_file, sz);
-            if (write(outfd, buf_file, sz) == (ssize_t)sz) sums_add_buffer(full, buf_file, sz);
-            else sums_fail(full);
-            close(outfd);
+            int err = write(outfd, buf_file, sz) == (ssize_t)sz ? 0 : errno ? errno : EIO;
+            if (close(outfd) != 0 && !err) err = errno;
+            if (err) {
+                sums_fail(full);
+                copy_failed(full, sz, err);
+                free(buf_file);
+                continue;
+            }
+            sums_add_buffer(full, buf_file, sz);
             extracted++;
             write_log(g_log_path, "Extracted directly: %s (%u bytes)", name, sz);
+        } else if (errno != EISDIR && errno != ENOTDIR && errno != EINVAL && errno != ENAMETOOLONG) {
+            /* the drive's fault, not an entry that is no file */
+            copy_failed(full, sz, errno);
+            sums_fail(full);
         }
 
         free(buf_file);

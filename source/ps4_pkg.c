@@ -243,11 +243,21 @@ int unpkg_ps4(const char *pkgfn, const char *tidpath) {
         int out = open(full, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (out != -1) {
             selflist_note(full, buf, sz);
-            if (write(out, buf, sz) == (ssize_t)sz) sums_add_buffer(full, buf, sz);
-            else sums_fail(full);
-            close(out);
+            int err = write(out, buf, sz) == (ssize_t)sz ? 0 : errno ? errno : EIO;
+            if (close(out) != 0 && !err) err = errno;
+            if (err) {
+                sums_fail(full);
+                copy_failed(full, sz, err);
+                free(buf);
+                continue;
+            }
+            sums_add_buffer(full, buf, sz);
             extracted++;
             write_log(g_log_path, "unpkg: Extracted %s (%u bytes)", clean, sz);
+        } else if (errno != EISDIR && errno != ENOTDIR && errno != EINVAL && errno != ENAMETOOLONG) {
+            /* the drive's fault, not an entry that is no file */
+            copy_failed(full, sz, errno);
+            sums_fail(full);
         }
         free(buf);
     }
