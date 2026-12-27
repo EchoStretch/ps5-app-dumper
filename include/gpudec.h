@@ -20,7 +20,7 @@ along with this program; see the file COPYING. If not, see
 #include <stddef.h>
 #include <stdint.h>
 
-/* Decryption for 14.10, where the CPU may not read a game's code. A program of
+/* Decryption for 14.xx, where the CPU may not read a game's code. A program of
    its own (tools/selfprobe/gpuall.c, embedded here) is handed to elfldr: it
    loads the executables while the game is open and has the GPU copy them out
    once the game is closed. It leaves them in GPUDEC_WORK, from where they are
@@ -32,7 +32,17 @@ along with this program; see the file COPYING. If not, see
 /* what the helper has to do, one "<mount>/<path>" a line; without it, everything */
 #define GPUDEC_ONLY GPUDEC_WORK "/only"
 
-/* 1 on the firmware the method was proven on */
+/* The method was proven on 14.10. The others are open for testing: they are
+   those selfpager.c has a pager table address for. A newer one needs that first,
+   as writing through a wrong table takes the console down. The GPU's records
+   (GPU_RECORDS in gpuself.c) are only read, and checked before the GPU is used. */
+#define GPUDEC_PROVEN 0x1410
+static inline int gpudec_firmware(unsigned fw)
+{
+    return fw == 0x1400 || fw == GPUDEC_PROVEN || fw == 0x1420 || fw == 0x1422 || fw == 0x1423;
+}
+
+/* 1 on a firmware the method may be used on */
 int gpudec_available(void);
 
 /* 1 when the console has to be restarted before it can be used again */

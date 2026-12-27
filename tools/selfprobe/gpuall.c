@@ -393,7 +393,7 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGALRM, stalled);
     SAY("START GPU ALL fw %08x", kernel_get_fw_version());
-    if ((kernel_get_fw_version() >> 16) != 0x1410) { TELL("STOP only checked on 14.10"); return 1; }
+    if (!gpudec_firmware(kernel_get_fw_version() >> 16)) { TELL("STOP not for this firmware"); return 1; }
     if (find_roots() || game_process() != 1) { TELL("STOP no game is running"); return 1; }
 
     TELL("STEP A executables of %s", roots[0]);
@@ -432,7 +432,12 @@ int main(void) {
     if (!loaded || back) { TELL("STOP error 5 (%d)", back); forget_copies(); return 1; }
 
     if (wait_gone()) { for (int i = 0; i < count; i++) drop(&files[i]); forget_copies(); return 1; }
-    if (gpu_start()) { TELL("STOP error 6"); return 1; }
+    if (gpu_start()) {
+        /* plain is the last thing it makes before it looks for them */
+        if (plain && plain != MAP_FAILED && !gpu_root) TELL("NOTE the GPU's records are not at data+%lx on this firmware", GPU_RECORDS);
+        TELL("STOP error 6");
+        return 1;
+    }
     if (big_start()) { TELL("STOP error 7"); return 1; }
     /* the same in every run of one boot, unless a run left memory behind */
     SAY("GPU memory at %lx and %lx", (unsigned long)gpu_phys, (unsigned long)big_phys);

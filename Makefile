@@ -12,7 +12,7 @@ WHB_APP     := ps5-app-dumper
 WHB_PAGE    := web/index.html
 WHB_ICON    := assets/tile/icon0.png
 WHB_CFLAGS  := -Iinclude
-# make DETAILS=1 logs every step of the 14.10 decryption, for tests
+# make DETAILS=1 logs every step of the 14.xx decryption, for tests
 DEC_FLAGS   := $(if $(DETAILS),,-DDEC_QUIET -s)
 WHB_CFLAGS  += $(DEC_FLAGS)
 # A build for testers - a day, a firmware, a list of consoles - is webhb's.
@@ -26,7 +26,7 @@ endif
 # files earlier Makefiles generated into source/ may still lie around
 WHB_SOURCES := $(filter-out source/web_assets.c source/tile_assets.c source/self_elf.c source/self_elf_none.c, \
                             $(wildcard source/*.c))
-# the 14.10 decryption helper, a payload of its own that source/gpudec.c starts
+# the 14.xx decryption helper, a payload of its own that source/gpudec.c starts
 WHB_SOURCES += build/gpudec_elf.c
 # the dumper's pretend console is harness/, which fakes titles and drives too
 WHB_NO_SIM  := 1

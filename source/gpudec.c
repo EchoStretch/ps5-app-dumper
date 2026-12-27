@@ -69,7 +69,7 @@ extern const size_t gpudec_elf_len;
 
 static int g_runs, g_failed, g_listed;
 
-int gpudec_available(void) { return firmware() == 0x1410; }
+int gpudec_available(void) { return gpudec_firmware(firmware()); }
 
 int gpudec_used(void)
 {
@@ -539,6 +539,8 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
         if (s >= 0) {
             g_runs++;
             write_log(g_log_path, "Decryption %d since the console was started", g_runs);
+            if (firmware() != GPUDEC_PROVEN)
+                write_log(g_log_path, "TEST: this decryption was only proven on 14.10, not on %x.%02x", firmware() >> 8, firmware() & 0xff);
             mark(1);
             for (;;) {
                 struct pollfd pf = { .fd = s, .events = POLLIN };
