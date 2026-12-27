@@ -175,7 +175,7 @@ static void worker_dlc_only(job_request_t *req)
     }
 
     uint64_t avail = 0;
-    if (free_bytes(req->dest, &avail) == 0 && estimate > avail) {
+    if (req->cfg.check_free_space && free_bytes(req->dest, &avail) == 0 && estimate > avail) {
         finish(JOB_FAILED, "Not enough space: the DLC need %.1f GB, the drive has %.1f GB free",
                estimate / 1073741824.0, avail / 1073741824.0);
         return;
@@ -357,7 +357,10 @@ static void *worker(void *arg)
     /* Not all of the game is here: how much there is to copy is known once its
        tables were read, so dump_ps5_ppsa_app() decides then. */
     dump_room = 0;
-    const int known_space = estimate && free_bytes(req->dest, &avail) == 0;
+    const int known_space = req->cfg.check_free_space && estimate && free_bytes(req->dest, &avail) == 0;
+    if (!req->cfg.check_free_space)
+        write_log(g_log_path, "The free space is not checked (check_free_space = 0): the dump needs up to %.1f GB",
+                  estimate / 1073741824.0);
     const int installed = req->app.is_ps4 ? 100 : title_installed_percent(req->app.title_id);
     if (known_space && installed >= 0 && installed < 100 && avail > reserve + dlc_bytes)
         dump_room = avail - reserve - dlc_bytes;

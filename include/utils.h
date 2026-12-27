@@ -82,6 +82,7 @@ typedef struct {
     int  queue_delay;          /* seconds a queued title gets to load before its dump */
     int  dump_dlc;             /* 1 -> the DLC mounted with a title go along with it   */
     int  folder_titles;        /* 1 -> the game's title behind its dump folders' names */
+    int  check_free_space;     /* 0 -> start a dump that does not fit, config.ini only  */
 } dumper_config_t;
 
 /* ------------------------------------------------------------------ */
