@@ -14,6 +14,7 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#include "spelling.h"
 #include "gpudec.h"
 #include "pfs.h"
 #include <stdio.h>
@@ -273,6 +274,7 @@ int dump_ps4_cusa_app_real(
     }
 
     /* === PATCH BLOCK === */
+    if (!g_split_mode) spelling_begin(dst_pat);     /* the update goes over the game */
     if ((!g_split_mode) || (g_split_mode & 2)) {
         char src_pkg[1024] = {0};
         int pkg_existed = 0;
@@ -306,7 +308,7 @@ int dump_ps4_cusa_app_real(
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found patch PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
             extract_pfs_image(pfs_path, dst_pat, "patch", logpath);
-            if (copy_stalled) return -1;
+            if (copy_stalled) { spelling_end(); return -1; }
         } else {
             write_log(logpath, "No patch PFS found: %s", pfs_path);
         }
@@ -314,6 +316,8 @@ int dump_ps4_cusa_app_real(
         decrypt_if_needed(sandbox_root, title_id, "patch0", dst_pat,
                           do_decrypt, do_elf2fself, do_backport, logpath);
     }
+
+    spelling_end();
 
     /* === Trophy Copy === */
     char npwr_id[32] = {0};

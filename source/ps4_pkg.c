@@ -22,6 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/stat.h>
 #include <errno.h>
 
+#include "spelling.h"
 #include "ps4_pkg.h"
 #include "utils.h"
 #include "selflist.h"
@@ -228,6 +229,7 @@ int unpkg_ps4(const char *pkgfn, const char *tidpath) {
 
         char full[512];
         snprintf(full, sizeof(full), "%s/%s", out_dir, clean);
+        spelling_fix(full);
 
         char *dir = strdup(full);
         char *p = strrchr(dir, '/');

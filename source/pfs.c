@@ -26,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include "utils.h"
 #include "selflist.h"
 #include "sha256.h"
+#include "spelling.h"
 #include "sums.h"
 
 #define BUFFER_SIZE   0x100000   /* 1 MB: from here on in blocks, read ahead */
@@ -166,6 +167,7 @@ static void parse_dir(int pfs_fd, const struct pfs_header_t *hdr,
             char *full_path = strcat_alloc(parent_path, name);
             free(name);
             if (!full_path) return;
+            if (!dry_run) spelling_fix(full_path);
 
             if (ent.type == 2 && level > 0) {
                 if (dry_run) {

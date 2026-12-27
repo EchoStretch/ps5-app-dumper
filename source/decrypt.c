@@ -26,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/mman.h>
 #include <sys/elf64.h>
 
+#include "spelling.h"
 #include "utils.h"
 #include "decrypt.h"
 #include "ps4_backport.h"
@@ -271,6 +272,8 @@ static int decrypt_and_process_all(const char *input_dir, const char *output_dir
         g_current_file++;
         snprintf(msg, sizeof(msg), "Decrypting %d/%d: %s", g_current_file, g_total_files, name);
         printf_notification(msg);
+
+        spelling_fix(out_path);     /* over the encrypted one, not next to it */
 
         /* PROCESS FULLY */
         write_log(g_log_path, "Decrypt %d/%d: %s", g_current_file, g_total_files, in_path);

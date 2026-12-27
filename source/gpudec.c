@@ -23,6 +23,7 @@ along with this program; see the file COPYING. If not, see
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -31,6 +32,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/time.h>
 #include <time.h>
 
+#include "spelling.h"
 #include "app_launch.h"
 #include "app_scan.h"
 #include "dump_store.h"
@@ -258,7 +260,7 @@ static int resume_file(resume_t *r, const char *path, const char *rel)
 {
     static uint8_t a[4096], b[4096], buf[0x40000];
     char from[PATH_MAX];
-    const char *mount = NULL;
+    const char *mount = NULL, *there = rel;     /* rel as the game spells it */
     struct stat sa, sb;
     uint8_t want[32], got[32];
     int rc = -1, redo = 0, src = -1, fd = open(path, O_RDONLY);
@@ -271,8 +273,11 @@ static int resume_file(resume_t *r, const char *path, const char *rel)
     for (int i = 0; i < 2 && src < 0; i++) {
         if (!r->mount[i] || !r->mount[i][0]) continue;
         mount = r->mount[i];
-        snprintf(from, sizeof(from), SANDBOX_PATH "/%s/%s", mount, rel);
+        const int root = snprintf(from, sizeof(from), SANDBOX_PATH "/%s", mount);
+        snprintf(from + root, sizeof(from) - (size_t)root, "/%s", rel);
+        if (r->mount[1] && !spelling_find(from, (size_t)root)) continue;
         src = open(from, O_RDONLY);
+        there = from + root + 1;
     }
     if (src < 0) {
         if (!locked) { rc = 0; goto out; }
@@ -302,7 +307,7 @@ static int resume_file(resume_t *r, const char *path, const char *rel)
     }
     if (redo) {
         r->todo++;
-        fprintf(r->list, "%s/%s\n", mount, rel);
+        fprintf(r->list, "%s/%s\n", mount, there);
         selflist_note(path, "\x4f\x15\x3d\x1d", 4);
         sums_add(path, want, "\x7f" "ELF", 4);      /* hashed anew once it is decrypted */
     }
@@ -421,11 +426,11 @@ static void find_updated(run_t *r)
     for (int i = 0; i < selflist_count(); i++) {
         const char *p = selflist_at(i);
         char from[PATH_MAX];
-        struct stat st;
         if (strncmp(p, dump, len) || p[len] != '/') continue;
         for (p += len; *p == '/'; p++) ;
-        snprintf(from, sizeof(from), SANDBOX_PATH "/%s/%s", patch, p);
-        r->updated[i] = stat(from, &st) == 0;
+        const int root = snprintf(from, sizeof(from), SANDBOX_PATH "/%s", patch);
+        snprintf(from + root, sizeof(from) - (size_t)root, "/%s", p);
+        r->updated[i] = spelling_find(from, (size_t)root);
     }
 }
 
@@ -436,7 +441,7 @@ static int is_updated(const run_t *r, const char *rel)
         const char *p = selflist_at(i);
         if (!r->updated[i]) continue;
         for (p += len; *p == '/'; p++) ;
-        if (!strcmp(p, rel)) return 1;
+        if (!strcasecmp(p, rel)) return 1;
     }
     return 0;
 }
@@ -462,6 +467,7 @@ static void on_file(run_t *r, char *l, int half)
     if (!dump[0]) { unlink(from); return; }     /* this half is not dumped */
     if (!half && is_updated(r, rel)) { unlink(from); r->res->files--; return; }
     snprintf(to, sizeof(to), "%s/%s", dump, rel);
+    spelling_fix(to);
     if (place(from, to, size)) {
         write_log(g_log_path, "Could not put %s into the dump, errno %d; it is still in %s", rel, errno, from);
         return;
@@ -602,13 +608,16 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
     if (r.ended && !r.right_game) snprintf(err, err_size, "another game was running, not %s", app_dir);
     if (!r.ended && !err[0]) snprintf(err, err_size, "it ended early");
     /* the update last: in one folder with the game its files are the ones that count */
-    for (int half = 0; half < 2; half++)
+    for (int half = 0; half < 2; half++) {
+        if (half && dump[0] && !strcmp(dump, patch_dump)) spelling_begin(dump);
         for (int i = 0; i < r.done_count; i++) {
             char *l = strdup(r.done[i]);
             if (!half) step("Moving the decrypted files into the dump", i, r.done_count);
             if (l) on_file(&r, l, half);
             free(l);
         }
+    }
+    spelling_end();
     for (int i = 0; i < r.done_count; i++) free(r.done[i]);
     free(r.done);
     free(r.updated);
