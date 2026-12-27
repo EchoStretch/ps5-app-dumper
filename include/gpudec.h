@@ -39,7 +39,7 @@ along with this program; see the file COPYING. If not, see
 #define GPUDEC_PROVEN 0x1410
 static inline int gpudec_firmware(unsigned fw)
 {
-    return fw == 0x1400 || fw == GPUDEC_PROVEN || fw == 0x1420 || fw == 0x1422 || fw == 0x1423;
+    return fw == 0x1400 || fw == GPUDEC_PROVEN || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
 }
 
 /* 1 on a firmware the method may be used on */
