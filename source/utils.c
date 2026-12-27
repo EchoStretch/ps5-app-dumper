@@ -302,6 +302,7 @@ static int fs_ncopy(int fd_in, int fd_out, size_t size, SHA256_CTX *sum)
 }
 
 int copy_stalled = 0;
+int (*copy_target_gone)(const char *path) = NULL;
 
 /* Waits for one transfer, but not for ever: a file whose data the console does
    not have can leave a read pending for good. 0 when it is over, -1 when it is
@@ -468,7 +469,7 @@ cleanup:
 
 int copy_failed_count = 0;
 
-static void copy_failed(const char *src, long long size, int err)
+void copy_failed(const char *src, long long size, int err)
 {
     __atomic_fetch_add(&copy_failed_count, 1, __ATOMIC_RELAXED);
     write_log(g_log_path, "Copy FAILED: %s (%lld bytes, errno %d%s)", src, size, err, err ? "" : ": short read");
@@ -730,6 +731,12 @@ static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
     while ((dp = readdir(d)) != NULL)
     {
         if (abort_requested() || copy_stalled) break;
+        if (copy_target_gone && (copy_target_gone(dst) || copy_target_gone(src))) {
+            /* every file still to come would fail the same way */
+            if (!copy_failed_count++) sums_fail(dst);
+            write_log(g_log_path, "Copy FAILED: the rest of %s, the network share is gone", src);
+            break;
+        }
         if (!strcmp(dp->d_name, ".") || !strcmp(dp->d_name, "..")) continue;
 
         snprintf(src_path, sizeof(src_path), "%s/%s", src, dp->d_name);

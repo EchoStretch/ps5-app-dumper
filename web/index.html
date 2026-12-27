@@ -117,6 +117,19 @@ main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;a
 .subdir-ctl{display:flex;gap:6px;align-items:center}
 .row.stack .subdir-ctl{margin-top:8px}
 .row.stack .subdir-ctl input{flex:1;max-width:none;width:100%;min-width:0}
+.smb-form{margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft)}
+.smb-form label{display:block;font-size:12px;color:var(--ink-dim);margin:10px 0 4px}
+.smb-form input,.smb-form select{display:block;width:100%;max-width:none;box-sizing:border-box}
+.smb-form input[type=password]{background:#160d1c;color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:8px 10px;font-family:var(--mono);font-size:13px}
+.smb-form input[type=password]:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.smb-form .hint,#smb-intro{font-size:12px;color:var(--ink-faint);line-height:1.45;margin-top:8px}
+.smb-say{margin-top:10px;font-size:13px;color:var(--ink-dim)}
+.smb-say.ok{color:var(--green)}
+.smb-say.bad{color:var(--red)}
+.smb-acts{margin-top:12px}
+.smb-acts .mini,#smb-list .mini{margin-right:6px}
+#smb-list .hint.on{color:var(--green)}
+#smb-list .hint.off{color:var(--red)}
 .inuse{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);
   border:1px solid rgba(168,85,247,.45);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:middle;white-space:nowrap}
 
@@ -663,6 +676,31 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
               <div class="txt"><div class="label">Config file</div><div class="hint" id="cfgpath">not available</div></div>
               <button type="button" class="mini" id="c-cfgcopy" hidden>Copy to console</button>
             </div>
+      </div>
+    </section>
+
+    <section class="card" id="sec-smb" hidden>
+      <div class="head"><h2>Network shares</h2><span class="spacer"></span><button type="button" class="mini" id="smb-add">Add share</button></div>
+      <div class="body">
+        <div class="hint" id="smb-intro">Dump straight to a shared folder on a PC or NAS (SMB 2 or 3). A share that is connected shows up under Destination. Only this dumper sees it - other homebrew and games do not.</div>
+        <div id="smb-list"></div>
+        <form id="smb-form" class="smb-form" hidden autocomplete="off">
+          <label for="smb-slot">Name</label>
+          <select id="smb-slot"></select>
+          <label for="smb-address">Address</label>
+          <input type="text" id="smb-address" maxlength="150" placeholder="\\192.168.1.10\Games" spellcheck="false" autocapitalize="off" autocomplete="off">
+          <label for="smb-user">User</label>
+          <input type="text" id="smb-user" maxlength="70" placeholder="empty for a guest" spellcheck="false" autocapitalize="off" autocomplete="off">
+          <label for="smb-pass">Password</label>
+          <input type="password" id="smb-pass" maxlength="126" autocomplete="new-password">
+          <div class="hint">The password is stored readable on the console, in /data/homebrew/ps5-app-dumper/smb.ini. A user made just for this is the safer choice.</div>
+          <div class="smb-say" id="smb-say" hidden></div>
+          <div class="smb-acts">
+            <button type="submit" class="mini" id="smb-save">Save</button>
+            <button type="button" class="mini" id="smb-test">Test</button>
+            <button type="button" class="mini" id="smb-cancel">Cancel</button>
+          </div>
+        </form>
       </div>
     </section>
 
@@ -1577,7 +1615,7 @@ function renderDrives(){
 
   if(!state.targets.length){
     box.innerHTML = '<div class="empty-state"><strong>No drive found</strong>' +
-      'Plug in a USB drive formatted as exFAT and hit Rescan.</div>';
+      'Plug in a USB drive formatted as exFAT and hit Rescan, or add a network share in Settings.</div>';
     return;
   }
 
@@ -2250,7 +2288,9 @@ function stopThisDump(){
 function betterTarget(t, best){
   if(!t.writable) return false;
   if(!best) return true;
-  if(!!t.internal !== !!best.internal) return !t.internal;
+  /* a share is set up on purpose, but a drive at hand is faster and safer */
+  var rank = function(x){ return x.internal ? 0 : x.fs === "smb" ? 1 : 2; };
+  if(rank(t) !== rank(best)) return rank(t) > rank(best);
   return t.freeBytes > best.freeBytes;
 }
 function pkDriveForBrowse(forConsole){
@@ -2619,6 +2659,109 @@ $("move-ok").addEventListener("click", function(){
 
 
 
+/* ---------------- network shares ---------------- */
+var smb = { shares: [], edit: null, arm: null, armTimer: 0, busy: false };
+
+function smbVisible(){ return !$("view-settings").hidden; }
+function loadShares(){
+  return api("/api/smb").then(function(d){
+    smb.shares = d.shares || [];
+    $("sec-smb").hidden = false;
+    renderShares();
+  }).catch(function(){});
+}
+function renderShares(){
+  var used = smb.shares.filter(function(s){ return s.used; });
+  $("smb-add").disabled = used.length === smb.shares.length || smb.edit !== null;
+  $("smb-list").innerHTML = used.map(function(s){
+    var say = s.online ? "Connected, " + bytes(s.freeBytes) + " free" : s.checked ? "Not connected: " + s.error : "Connecting ...";
+    return '<div class="row"><div class="txt"><div class="label">' + esc(s.mount) + '</div>' +
+      '<div class="hint">' + esc(s.address.replace(/\//g, "\\")) + (s.user ? " as " + esc(s.user) : " as guest") + '</div>' +
+      '<div class="hint ' + (s.online ? "on" : s.checked ? "off" : "") + '">' + esc(say) + '</div></div>' +
+      '<button type="button" class="mini" data-smb-edit="' + s.slot + '">Edit</button>' +
+      '<button type="button" class="mini" data-smb-del="' + s.slot + '">' + (smb.arm === s.slot ? "Really remove?" : "Remove") + '</button></div>';
+  }).join("");
+}
+function smbSay(text, kind){
+  var el = $("smb-say");
+  el.hidden = !text;
+  el.className = "smb-say" + (kind ? " " + kind : "");
+  el.textContent = text || "";
+}
+function smbOpen(slot){
+  var cur = null, pick = $("smb-slot");
+  smb.shares.forEach(function(s){ if(s.slot === slot && s.used) cur = s; });
+  smb.edit = { slot: cur ? slot : null, kept: !!(cur && cur.hasPassword) };
+  pick.innerHTML = "";
+  smb.shares.forEach(function(s){ if(cur ? s.slot === slot : !s.used) pick.add(new Option(s.mount, s.slot)); });
+  pick.disabled = !!cur;
+  $("smb-address").value = cur ? cur.address.replace(/\//g, "\\") : "";
+  $("smb-user").value = cur ? cur.user : "";
+  $("smb-pass").value = "";
+  $("smb-pass").placeholder = smb.edit.kept ? "unchanged" : "";
+  smbSay("");
+  $("smb-form").hidden = false;
+  renderShares();
+  $("smb-address").focus();
+}
+function smbClose(){
+  smb.edit = null;
+  $("smb-pass").value = "";
+  $("smb-form").hidden = true;
+  renderShares();
+}
+function smbForm(){
+  var pass = $("smb-pass").value;
+  return { slot: $("smb-slot").value, address: $("smb-address").value.trim(), user: $("smb-user").value.trim(),
+           password: pass, keep: !pass && smb.edit.kept ? 1 : 0 };
+}
+function smbSend(path, wait, then){
+  if(smb.busy || !smb.edit) return;
+  smb.busy = true;
+  $("smb-save").disabled = $("smb-test").disabled = true;
+  smbSay(wait);
+  post(path, smbForm()).then(then).catch(function(e){ smbSay(e.message, "bad"); }).then(function(){
+    smb.busy = false;
+    $("smb-save").disabled = $("smb-test").disabled = false;
+  });
+}
+$("smb-add").addEventListener("click", function(){ smbOpen(null); });
+$("smb-cancel").addEventListener("click", smbClose);
+$("smb-test").addEventListener("click", function(){
+  smbSend("/api/smb/test", "Connecting and writing a small file ...", function(){ smbSay("It works: a file was written, read back and deleted.", "ok"); });
+});
+$("smb-form").addEventListener("submit", function(ev){
+  ev.preventDefault();
+  smbSend("/api/smb/save", "Saving ...", function(d){
+    smb.shares = d.shares;
+    smbClose();
+    toast("Share saved", "ok");
+    setTimeout(function(){ loadShares(); loadDevices(); }, 1500);
+  });
+});
+$("smb-list").addEventListener("click", function(ev){
+  var b = ev.target, slot = b.getAttribute("data-smb-edit");
+  if(slot !== null){ smbOpen(Number(slot)); return; }
+  slot = b.getAttribute("data-smb-del");
+  if(slot === null) return;
+  slot = Number(slot);
+  clearTimeout(smb.armTimer);
+  if(smb.arm !== slot){
+    smb.arm = slot;
+    renderShares();
+    smb.armTimer = setTimeout(function(){ smb.arm = null; renderShares(); }, 5000);
+    return;
+  }
+  smb.arm = null;
+  post("/api/smb/remove", {slot: slot}).then(function(d){
+    smb.shares = d.shares;
+    if(smb.edit && smb.edit.slot === slot) smbClose(); else renderShares();
+    toast("Share removed. The files on it stay.", "ok");
+    loadDevices();
+  }).catch(function(e){ renderShares(); toast(e.message, "bad"); });
+});
+setInterval(function(){ if(smbVisible() && whb.online && smb.arm === null) loadShares(); }, 5000);
+
 /* ---------------- the kit ---------------- */
 whb.app = {
   name: "PS5 App Dumper",
@@ -2627,7 +2770,7 @@ whb.app = {
   lockedFrom: "start, stop or delete anything",
   statusPath: "/api/status",
   views: { "#settings": "view-settings", "#dumps": "view-dumps" }, settingsView: "view-settings",
-  onView: function(page){ if(page === "view-dumps") loadDumps(); },
+  onView: function(page){ if(page === "view-dumps") loadDumps(); if(page === "view-settings") loadShares(); },
   onOnline: function(){ loadDevices(); loadLibrary(); },
   /* the kit takes "INCOMPLETE" for "complete" and shows it green */
   onLog: function(el, line){ if(/incomplete|still encrypted|^not verified/i.test(line)) el.className = /^not verified/i.test(line) ? "a" : "e"; },
@@ -2643,6 +2786,7 @@ renderQueue();
 loadDevices();
 loadLibrary();
 loadDumps();
+loadShares();
 pollStatus();
 setInterval(pollStatus, 1000);
 setInterval(function(){

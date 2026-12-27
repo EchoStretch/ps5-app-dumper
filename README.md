@@ -10,7 +10,7 @@ Since v1.11 the payload also serves a **web interface**. Start it once, then dri
 
 ## Important note
 
-This tool **only dumps to USB**. The web interface controls the dump over the network, but the files themselves are always written to a drive attached to the console. It does **not** stream or transfer dumps over the network.
+Dumps go to a USB drive, to the console's own storage, or over the network to a **shared folder (SMB)** on a PC or NAS - see *Network shares* below. Without the web interface (`enable_webui = 0`) only a USB drive is used.
 
 ---
 
@@ -73,7 +73,9 @@ Before a dump starts, single or queued, its size is compared with the free space
 
   * The web interface and what came with it - starting titles, the home-screen shortcut, replacing a running copy - have been tested on firmware **5.10** and **12.00**. They go through system services that differ between firmwares, so other versions may behave differently; the dump itself does not depend on them.
 
-* A USB drive formatted and mounted on the PS5 (the dumper writes files to the USB).
+* Somewhere to dump to: a USB drive formatted and mounted on the PS5, enough room on the console, or a shared folder on the network.
+
+* To build it: `libsmb2` for the SDK, from pacbrew-repo.
 
 * **elfldr.elf** — all delivery methods require `elfldr.elf` running on the PS5 to accept and execute incoming payloads. Download: [https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.21). On 14.xx use [v0.28](https://github.com/ps5-payload-dev/elfldr/releases/tag/v0.28) or newer.
 
@@ -169,6 +171,14 @@ socat -t 99999999 - TCP:<ip>:9021 < ps5-app-dumper.elf
 `config.ini` lives in `homebrew/ps5-app-dumper/`, together with the list of known disc titles and `logs/` (a general `dumper.log` plus one log per dump) - on a USB drive, or on the console itself under `/data`. **A drive that carries a `config.ini` wins**: it travels with the stick and can be edited on a PC. Without such a drive the console's copy is used, so settings and the access code survive without anything plugged in; *Menu > Settings > Copy to console* puts the drive's settings there as well. The file is rewritten whenever a setting is changed in the web interface. Files that older versions kept in `<drive>/ps5-app-dumper/` or `<drive>/homebrew/` are moved over automatically.
 
 **Where dumps go:** to the selected destination - a USB drive, or *Console storage* (`/data`) when you choose it; it is never picked automatically while a drive is there, and always keeps 10 GB free (unless `check_free_space = 0` is set in `config.ini`, which starts dumps that do not fit). Each kind of destination remembers a dump folder of its own (`dump_subdir`, `dump_subdir_console`, both chosen with *Browse*); a new install defaults to `homebrew/ps5-app-dumper/dumps` on both, an existing `config.ini` keeps what it says. Browsing the console's folders needs the access code, browsing a stick does not. Dumps still go to `<drive>/homebrew/` unless `dump_subdir` says otherwise.
+
+**Network shares:** *Menu > Settings > Network shares* takes up to eight SMB shares, named `/mnt/smb` and `/mnt/smb0` to `/mnt/smb6`. Enter the address as `\\192.168.1.10\Games` (a folder below the share may follow), a user (`DOMAIN\name` works too, empty for a guest) and the password; *Test* writes, reads and deletes a small file. A connected share shows up under *Destination*. Good to know:
+
+* **Only this dumper sees the shares.** The PS5's kernel has no network file system, so other homebrew, FTP servers and games find nothing under `/mnt/smb`.
+* SMB 2 and 3 only, not SMB 1.
+* When the connection breaks during a dump, it is tried again for about a minute and the copy goes on where it was. After that the dump stops and counts as incomplete.
+* The passwords are stored readable in `/data/homebrew/ps5-app-dumper/smb.ini` on the console. A user made just for this is the safer choice.
+* A share is never picked for *Dump right at launch* while a USB drive is there, but it comes before the console's storage.
 
 ### The dumps you have
 
