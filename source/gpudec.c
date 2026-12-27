@@ -505,6 +505,8 @@ static void on_line(run_t *r, char *l)
         r->res->files = a;
         write_log(g_log_path, "%d executables to decrypt, %d MB", a, b);
     } else if (sscanf(l, "load %d of %d:", &a, &b) == 2) {
+        /* on the drive before it is loaded: if the console goes down, this is the file */
+        write_log(g_log_path, "Loading %s", l + 5);
         r->step("Preparing to decrypt - keep the game open", a - 1, b);
     } else if (strstr(l, "CLOSE THE GAME NOW")) {
         char why[128] = "";
@@ -572,8 +574,8 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
         if (s >= 0) {
             g_runs++;
             write_log(g_log_path, "Decryption %d since the console was started", g_runs);
-            if (firmware() != GPUDEC_PROVEN)
-                write_log(g_log_path, "TEST: this decryption was only proven on 14.10, not on %x.%02x", firmware() >> 8, firmware() & 0xff);
+            if (!gpudec_proven(firmware()))
+                write_log(g_log_path, "TEST: this decryption was only proven on 14.00 and 14.10, not on %x.%02x", firmware() >> 8, firmware() & 0xff);
             mark(1);
             find_updated(&r);   /* while the game is still mounted */
             for (;;) {

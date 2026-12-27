@@ -32,14 +32,14 @@ along with this program; see the file COPYING. If not, see
 /* what the helper has to do, one "<mount>/<path>" a line; without it, everything */
 #define GPUDEC_ONLY GPUDEC_WORK "/only"
 
-/* The method was proven on 14.10. The others are open for testing: they are
+/* The method was proven on 14.00 and 14.10. The others are open for testing: they are
    those selfpager.c has a pager table address for. A newer one needs that first,
    as writing through a wrong table takes the console down. The GPU's records
    (GPU_RECORDS in gpuself.c) are only read, and checked before the GPU is used. */
-#define GPUDEC_PROVEN 0x1410
+static inline int gpudec_proven(unsigned fw) { return fw == 0x1400 || fw == 0x1410; }
 static inline int gpudec_firmware(unsigned fw)
 {
-    return fw == 0x1400 || fw == GPUDEC_PROVEN || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
+    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
 }
 
 /* 1 on a firmware the method may be used on */

@@ -422,7 +422,7 @@ int main(void) {
     for (int i = 0; i < count && refused < 3; i++) {
         SAY("%s, %lu KB", files[i].rel, (unsigned long)(files[i].size >> 10));
         /* every line takes a moment, and the game has to stay open meanwhile */
-        if (count <= 128 || i % 16 == 0) TELL("load %d of %d:", i + 1, count);
+        if (count <= 128 || i % 16 == 0) TELL("load %d of %d: %s, %lu KB", i + 1, count, files[i].rel, (unsigned long)(files[i].size >> 10));
         if (load(&files[i])) refused++;
         else { loaded++; held += files[i].elf_size; }
     }
