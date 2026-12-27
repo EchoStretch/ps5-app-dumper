@@ -201,7 +201,7 @@ Every dump leaves a small `<folder>.dump-info.json` next to its folder: the titl
 | `ps4_backport_level` | `4` | PS4 SDK target, 1-6 |
 | `ps5_backport_level` | `1` | PS5 SDK target, 1-10 |
 | `enable_logging` | `1` | Write `logs/dumper.log` and one log per dump in the data folder |
-| `split` | `3` | PS4 layout: 0 none, 1 app, 2 patch, 3 both |
+| `split` | `3` | PS4 layout: 0 game and update merged into one folder, 1 game only, 2 update only, 3 both, each in a folder of its own |
 | `require_code` | `1` | Other devices need the code from the TV before they may change anything; can only be switched in the console's own browser |
 | `access_code`, `access_token` | made up | The six-digit code and what a device keeps after entering it. Delete both lines to lock every device out again and get a new code |
 

@@ -400,6 +400,7 @@ static int start_helper(char *err, size_t err_size)
 typedef struct {
     const char *app_dir;
     struct { const char *mount, *dump; } half[2];   /* game, update */
+    char *updated;      /* game and update in one folder: per selflist entry, the update has it */
     int fself, right_game, ended;
     gpudec_step_t step;
     gpudec_result_t *res;
@@ -408,6 +409,37 @@ typedef struct {
     char **done;        /* the lines of finished files, for on_file */
     int done_count, done_room;
 } run_t;
+
+/* In one folder the update's file has replaced the game's. The game's must not
+   be placed then: should the update's fail, it would pass for the right one. */
+static void find_updated(run_t *r)
+{
+    const char *dump = r->half[0].dump, *patch = r->half[1].mount;
+    const size_t len = strlen(dump);
+    if (!len || !patch[0] || strcmp(dump, r->half[1].dump)) return;
+    if (!(r->updated = calloc((size_t)selflist_count() + 1, 1))) return;
+    for (int i = 0; i < selflist_count(); i++) {
+        const char *p = selflist_at(i);
+        char from[PATH_MAX];
+        struct stat st;
+        if (strncmp(p, dump, len) || p[len] != '/') continue;
+        for (p += len; *p == '/'; p++) ;
+        snprintf(from, sizeof(from), SANDBOX_PATH "/%s/%s", patch, p);
+        r->updated[i] = stat(from, &st) == 0;
+    }
+}
+
+static int is_updated(const run_t *r, const char *rel)
+{
+    const size_t len = strlen(r->half[0].dump);
+    for (int i = 0; r->updated && i < selflist_count(); i++) {
+        const char *p = selflist_at(i);
+        if (!r->updated[i]) continue;
+        for (p += len; *p == '/'; p++) ;
+        if (!strcmp(p, rel)) return 1;
+    }
+    return 0;
+}
 
 /* "GOOD prx/a.prx, 1234 bytes, saved", "PART ..." (cannot be checked) or "BAD  ..." */
 static void on_file(run_t *r, char *l, int half)
@@ -428,6 +460,7 @@ static void on_file(run_t *r, char *l, int half)
     char from[PATH_MAX], to[PATH_MAX], tmp[PATH_MAX + 8];
     snprintf(from, sizeof(from), GPUDEC_WORK "/%s/%s%s", mount, rel, good ? "" : ".unverified");
     if (!dump[0]) { unlink(from); return; }     /* this half is not dumped */
+    if (!half && is_updated(r, rel)) { unlink(from); r->res->files--; return; }
     snprintf(to, sizeof(to), "%s/%s", dump, rel);
     if (place(from, to, size)) {
         write_log(g_log_path, "Could not put %s into the dump, errno %d; it is still in %s", rel, errno, from);
@@ -542,6 +575,7 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
             if (firmware() != GPUDEC_PROVEN)
                 write_log(g_log_path, "TEST: this decryption was only proven on 14.10, not on %x.%02x", firmware() >> 8, firmware() & 0xff);
             mark(1);
+            find_updated(&r);   /* while the game is still mounted */
             for (;;) {
                 struct pollfd pf = { .fd = s, .events = POLLIN };
                 char c[512];
@@ -575,6 +609,7 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
         }
     for (int i = 0; i < r.done_count; i++) free(r.done[i]);
     free(r.done);
+    free(r.updated);
     for (int half = 0; half < 2; half++) {
         char p[PATH_MAX];
         snprintf(p, sizeof(p), GPUDEC_WORK "/%s", r.half[half].mount);

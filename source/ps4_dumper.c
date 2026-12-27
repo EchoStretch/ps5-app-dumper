@@ -387,12 +387,20 @@ int dump_ps4_cusa_app(
     int do_backport
 )
 {
-    int split = 0;
-    if (app_folder && app_folder[0])   split |= 1;
-    if (patch_folder && patch_folder[0]) split |= 2;
+    /* The layout is the configured one: dump_job.c and dump_store.c look for
+       the folders it names. Only a half the title does not have is left out. */
+    int have = 0;
+    if (app_folder && app_folder[0])   have |= 1;
+    if (patch_folder && patch_folder[0]) have |= 2;
 
     int old_split = g_split_mode;
-    g_split_mode = split;
+    if (old_split && !(old_split & have)) {
+        write_log(g_log_path, "ERROR: split=%d asks for the %s alone, and %s has none",
+                  old_split, old_split == 2 ? "update" : "game", app_folder ? app_folder : "this title");
+        printf_notification("Nothing to dump:\nthis game has no %s installed.", old_split == 2 ? "update" : "base game");
+        return -1;
+    }
+    g_split_mode = old_split & have;    /* 0, all in one folder, stays 0 */
 
     int ret = dump_ps4_cusa_app_real(title_id, app_folder, patch_folder, usb_path,
                                      do_decrypt, do_elf2fself, do_backport);
