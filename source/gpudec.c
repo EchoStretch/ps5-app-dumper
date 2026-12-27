@@ -514,6 +514,8 @@ static void on_line(run_t *r, char *l)
         /* on the drive before it is loaded: if the console goes down, this is the file */
         write_log(g_log_path, "Loading %s", l + 5);
         r->step("Preparing to decrypt - keep the game open", a - 1, b);
+    } else if (!strncmp(l, "part ", 5)) {
+        write_log(g_log_path, "Loading %s", l + 5);
     } else if (strstr(l, "CLOSE THE GAME NOW")) {
         char why[128] = "";
         write_log(g_log_path, "Closing game...");

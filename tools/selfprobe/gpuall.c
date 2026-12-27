@@ -177,6 +177,20 @@ static int read_headers(file_t *f) {
     return f->elf_size >= sizeof(f->e) + n ? 0 : -1;
 }
 
+/* For the log: whether there was room left if the console goes down. */
+static const char *memory_left(void) {
+    static char s[96];
+    uint64_t v[2] = {0, 0};
+    static const char *const n[2] = {"vm.stats.vm.v_free_count", "vm.stats.vm.v_wire_count"};
+    const uint64_t page = (uint64_t)getpagesize();
+    for (int i = 0; i < 2; i++) {
+        size_t l = sizeof(v[i]);
+        if (sysctlbyname(n[i], &v[i], &l, NULL, 0)) return "free memory unknown";
+    }
+    snprintf(s, sizeof(s), "%lu MB free, %lu MB in fixed use", (unsigned long)(v[0] * page >> 20), (unsigned long)(v[1] * page >> 20));
+    return s;
+}
+
 static void drop(file_t *f) {
     for (int i = 0; i < f->phnum; i++)
         if (f->seg[i]) { munmap(f->seg[i], f->p[i].p_filesz); f->seg[i] = NULL; }
@@ -188,12 +202,15 @@ static int load_segments(file_t *f) {
         for (int i = 0; i < f->phnum; i++) {
             const uint64_t len = f->p[i].p_filesz;
             if (!wanted(&f->p[i]) || !!(f->p[i].p_flags & PF_X) != x) continue;
+            const char *name = strrchr(f->rel, '/') ? strrchr(f->rel, '/') + 1 : f->rel;
+            if (f->size > (off_t)LOCK_STEP) TELL("part %s: segment %d, %lu KB, %s", name, i, (unsigned long)(len >> 10), memory_left());
             uint8_t *m = map_self_segment(f->fd, &f->p[i], i);
             if (m == MAP_FAILED) { TELL("NOTE skipped %s: segment %d map refused, errno %d", f->rel, i, errno); drop(f); return -1; }
             f->seg[i] = m;
             for (uint64_t o = 0; o < len; o += LOCK_STEP) {
                 uint64_t n = len - o < LOCK_STEP ? len - o : LOCK_STEP;
-                if (len > LOCK_STEP) TELL(".");     /* a sign of life, the dumper waits for it */
+                /* also a sign of life, the dumper waits for it */
+                if (o) TELL("part %s: segment %d, %lu of %lu MB, %s", name, i, (unsigned long)(o >> 20), (unsigned long)(len >> 20), memory_left());
                 if (mlock(m + o, n)) {
                     TELL("NOTE skipped %s: segment %d page in refused at %lx, errno %d", f->rel, i, (unsigned long)o, errno);
                     drop(f);
