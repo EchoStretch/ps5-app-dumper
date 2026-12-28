@@ -253,9 +253,13 @@ static int process_item(int index)
     char dest[384];
     job_dest_path(snap.mount, &g_queue_cfg[index], dest, sizeof(dest));
 
-    if (!snap.replace_existing &&
-        dump_presence(dest, title_id, strncmp(title_id, "CUSA", 4) == 0,
-                      g_queue_cfg[index].split) == DUMP_PRESENT) {
+    dump_presence_t there = dump_presence(dest, title_id, strncmp(title_id, "CUSA", 4) == 0, g_queue_cfg[index].split);
+    if (!snap.replace_existing && there == DUMP_LEFT_OUT) {
+        write_log(g_log_path, "Queue: the dump of %s in %s is INCOMPLETE, but the rest cannot be decrypted on this firmware, skipped", title_id, dest);
+        set_item(index, QITEM_SKIPPED, "incomplete in %s, the rest cannot be decrypted on this firmware - skipped", dest);
+        return 0;
+    }
+    if (!snap.replace_existing && there == DUMP_PRESENT) {
         write_log(g_log_path, "Queue: %s is already dumped in %s, skipped", title_id, dest);
         set_item(index, QITEM_SKIPPED, "already dumped in %s - skipped", dest);
         return 0;
