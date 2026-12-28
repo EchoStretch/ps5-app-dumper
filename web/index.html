@@ -424,6 +424,11 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
 
   <!-- @WHB:qr-card@ -->
 
+  <div class="banner" id="ps5partial" hidden style="background:rgba(255,176,32,.1);border-color:rgba(255,176,32,.4);margin:0 0 18px">
+    <span><b>Dumps of PS5 games will not be complete or usable on firmware 14.42.</b> The game's eboot.bin cannot be decrypted
+      there yet and stays encrypted. PS4 games are not affected by this.</span>
+  </div>
+
   <main>
     <div class="col">
       <section class="card" id="sec-apps">
@@ -2104,6 +2109,7 @@ function loadDevices(){
     state.incomplete = d.incomplete || [];
     state.configPath = d.configPath;
     state.configOnConsole = !!d.configOnConsole;
+    $("ps5partial").hidden = !d.ps5Partial;
 
     if(state.app && !selectedApp()) state.app = null;
     if(!state.app && state.apps.length === 1) state.app = state.apps[0].dir;

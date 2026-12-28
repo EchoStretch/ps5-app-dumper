@@ -235,6 +235,7 @@ static void handle_devices(whb_req_t *req)
     whb_config_json(&sb);
 
     sb_printf(&sb, ",\"configOnConsole\":%s", storage_is_internal() ? "true" : "false");
+    sb_printf(&sb, ",\"ps5Partial\":%s", gpudec_partial() ? "true" : "false");
 
     /* the page is waiting for a title it started: tell it when that title
        is up without a package mount, which no amount of waiting changes */
