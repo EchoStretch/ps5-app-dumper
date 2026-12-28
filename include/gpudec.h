@@ -39,7 +39,15 @@ along with this program; see the file COPYING. If not, see
 static inline int gpudec_proven(unsigned fw) { return fw == 0x1400 || fw == 0x1410; }
 static inline int gpudec_firmware(unsigned fw)
 {
-    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
+    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440 || fw == 0x1442;
+}
+
+/* Paging in the code of a PS5 game's eboot.bin takes 14.42 down; its modules, program id 45..., are fine. */
+static inline int gpudec_leave_out(unsigned fw, uint32_t key_type, uint64_t program)
+{
+    const uint32_t kind = ((key_type >> 8) & 0xf) + ((key_type >> 20) & 0xf00);
+    const int execute_only = kind == 0x101 || kind == 0x102;
+    return fw == 0x1442 && execute_only && program >> 56 != 0x45;
 }
 
 /* 1 on a firmware the method may be used on */

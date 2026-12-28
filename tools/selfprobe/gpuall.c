@@ -191,6 +191,34 @@ static const char *memory_left(void) {
     return s;
 }
 
+static int must_leave_out(const file_t *f, unsigned fw) {
+    struct sce_self_header h = {0};
+    Elf64_Ehdr e = {0};
+    char p[1200];
+    uint64_t program = 0;
+    snprintf(p, sizeof(p), SANDBOX "/%s", f->rel);
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) return 0;
+    int ok = pread(fd, &h, sizeof(h), 0) == sizeof(h);
+    off_t at = sizeof(h) + h.segment_count * sizeof(struct sce_self_segment_header);
+    ok = ok && pread(fd, &e, sizeof(e), at) == sizeof(e);
+    at = (at + sizeof(e) + e.e_phnum * sizeof(Elf64_Phdr) + 15) & ~15l;
+    ok = ok && pread(fd, &program, sizeof(program), at) == sizeof(program);
+    close(fd);
+    return ok && gpudec_leave_out(fw, h.key_type, program);
+}
+
+static int leave_out(unsigned fw) {
+    int kept = 0, left = 0;
+    for (int i = 0; i < count; i++)
+        if (must_leave_out(&files[i], fw)) {
+            TELL("NOTE left encrypted, loading it crashes %x.%02x: %s", fw >> 8, fw & 0xff, files[i].rel);
+            left++;
+        } else files[kept++] = files[i];
+    count = kept;
+    return left;
+}
+
 static void drop(file_t *f) {
     for (int i = 0; i < f->phnum; i++)
         if (f->seg[i]) { munmap(f->seg[i], f->p[i].p_filesz); f->seg[i] = NULL; }
@@ -416,9 +444,11 @@ int main(void) {
     TELL("STEP A executables of %s", roots[0]);
     if (!listed_files())
         for (int i = 0; i < root_count; i++) find_files(roots[i], 0);
+    int left = leave_out(kernel_get_fw_version() >> 16);
     qsort(files, count, sizeof(files[0]), by_size);
     for (int i = 0; i < count; i++) total += files[i].size;
     TELL("%d files, %lu MB", count, (unsigned long)(total >> 20));
+    if (!count && left && !too_many) { TELL("END 0 of 0"); return 0; }
     if (!count || too_many) { TELL("STOP %s", too_many ? "too many executables" : "error 1"); return 1; }
     mkdir(ROOT, 0755);
     need = total * 3 + (256ul << 20); /* copies, results, room to spare */
