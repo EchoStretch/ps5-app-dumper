@@ -764,7 +764,7 @@ var state = {
   queue: [],             /* titles picked in this browser, not started yet */
   queueOpen: null,       /* title id whose settings panel is open */
   queueReplace: false,   /* dump again what is on the drive already */
-  presence: {},          /* title id -> "present" | "incomplete" | "absent" */
+  presence: {},          /* title id -> "present" | "leftout" | "incomplete" | "absent" */
   squeue: null,          /* the queue the console is working on, or its result */
   samples: []            /* {t, bytes} for the speed estimate */
 };
@@ -1376,11 +1376,12 @@ var presenceFor = null, presenceTimer;
 function presenceTag(titleId){
   var p = state.presence && state.presence[titleId];
   return p === "present"    ? '<span class="tag there" title="A finished dump of this title is on the drive">DUMPED</span>'
+       : p === "leftout"    ? '<span class="tag cut" title="The dump of this title on the drive lacks executables that cannot be decrypted on this firmware">INCOMPLETE</span>'
        : p === "incomplete" ? '<span class="tag cut" title="An unfinished dump of this title is on the drive - it is resumed if only executables are missing, else removed and done again">UNFINISHED</span>' : "";
 }
 
 function presentCount(){
-  return state.queue.filter(function(q){ return state.presence && state.presence[q.titleId] === "present"; }).length;
+  return state.queue.filter(function(q){ var p = state.presence && state.presence[q.titleId]; return p === "present" || p === "leftout"; }).length;
 }
 
 function refreshPresence(){
@@ -2172,7 +2173,7 @@ function start(){
       /* a finished dump of this title is there - replacing it is a decision */
       go.disabled = false;
       go.classList.add("arm");
-      go.textContent = "Already dumped - replace it?";
+      go.textContent = "Replace the dump that is there?";
       toast(e.message + ". Press again to delete it and dump anew.", "bad");
       overwriteArm = setTimeout(function(){ go.classList.remove("arm"); updateAction(); }, 6000);
       return;
@@ -2195,7 +2196,7 @@ function resumable(app){
 
 function renderIncomplete(){
   var box = $("incomplete"), list = state.incomplete || [];
-  var sig = list.map(function(c){ return c.mount + "/" + c.folder + c.state; }).join("~") + "#" + whb.busy;
+  var sig = list.map(function(c){ return c.mount + "/" + c.folder + c.state + c.resumable; }).join("~") + "#" + whb.busy;
   if(sig === cutSig) return;
   cutSig = sig;
 

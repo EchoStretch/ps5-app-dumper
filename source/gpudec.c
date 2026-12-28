@@ -72,6 +72,7 @@ extern const size_t gpudec_elf_len;
 static int g_runs, g_failed, g_listed;
 
 int gpudec_available(void) { return gpudec_firmware(firmware()); }
+int gpudec_partial(void) { return gpudec_leaves_out(firmware()); }
 
 int gpudec_used(void)
 {
@@ -115,7 +116,7 @@ static int still_encrypted(const unsigned char *h, size_t n)
 
 /* Any name and any place counts, DLC included: tools that decrypt on access go
    by the content. Only what was encrypted when written is opened again. */
-static int count_selfs(int expected, gpudec_step_t step)
+static int count_selfs(int expected, gpudec_step_t step, int (*is_left_out)(const void *, const char *), const void *ctx, int *out_of_reach)
 {
     int n = 0;
     if (!selflist_count()) {        /* every game has at least one */
@@ -134,6 +135,7 @@ static int count_selfs(int expected, gpudec_step_t step)
         /* one that cannot be read back is not known to be decrypted */
         if (got >= 4 && !still_encrypted(m, (size_t)got)) continue;
         n++;
+        *out_of_reach += is_left_out(ctx, p);
         write_log(g_log_path, "Still encrypted: %s", p);
     }
     if (selflist_lost()) write_log(g_log_path, "INCOMPLETE check: %d encrypted files were not noted", selflist_lost());
@@ -413,7 +415,23 @@ typedef struct {
     size_t err_size;
     char **done;        /* the lines of finished files, for on_file */
     int done_count, done_room;
+    char **left;        /* "<mount>/<path>" of what the helper left out */
+    int left_count;
 } run_t;
+
+static int is_left_out(const void *ctx, const char *path)
+{
+    const run_t *r = ctx;
+    for (int half = 0; half < 2; half++) {
+        const char *mount = r->half[half].mount, *dump = r->half[half].dump, *rel = path + strlen(dump);
+        const size_t len = strlen(mount);
+        if (!len || !dump[0] || strncmp(path, dump, strlen(dump)) || *rel != '/') continue;
+        while (*rel == '/') rel++;
+        for (int i = 0; i < r->left_count; i++)
+            if (!strncmp(r->left[i], mount, len) && r->left[i][len] == '/' && !strcmp(r->left[i] + len + 1, rel)) return 1;
+    }
+    return 0;
+}
 
 /* In one folder the update's file has replaced the game's. The game's must not
    be placed then: should the update's fail, it would pass for the right one. */
@@ -508,7 +526,7 @@ static void on_line(run_t *r, char *l)
         r->right_game = !strcmp(p + 15, r->app_dir);
         write_log(g_log_path, "Preparing to decrypt...");
     } else if (sscanf(l, "%d files, %d MB", &a, &b) == 2) {
-        r->res->files = a;
+        r->res->files = a + r->res->left_out;
         write_log(g_log_path, "%d executables to decrypt, %d MB", a, b);
     } else if (sscanf(l, "load %d of %d:", &a, &b) == 2) {
         /* on the drive before it is loaded: if the console goes down, this is the file */
@@ -535,7 +553,7 @@ static void on_line(run_t *r, char *l)
         printf_notification("Game closed.\nDon't touch anything.\nPlease wait 20 seconds...");
     } else if (!strncmp(l, "STEP C", 6)) {
         write_log(g_log_path, "Decrypting...");
-        r->step("Decrypting - stay on the home screen", 0, r->res->files);
+        r->step("Decrypting - stay on the home screen", 0, r->res->files - r->res->left_out);
     } else if (!strncmp(l, "GOOD ", 5) || !strncmp(l, "PART ", 5) || !strncmp(l, "BAD  ", 5)) {
         const char *name = strchr(l + 5, '/'), *end = strrchr(l, ',');
         for (const char *c = end; c && c > l && *--c != ','; ) end = c - 1;     /* the comma before the size */
@@ -549,10 +567,18 @@ static void on_line(run_t *r, char *l)
         }
         if (r->done_count < r->done_room && (r->done[r->done_count] = strdup(l))) r->done_count++;
         else write_log(g_log_path, "Out of memory, left in " GPUDEC_WORK ": %s", l);
-        r->step("Decrypting - stay on the home screen", r->done_count, r->res->files);
+        r->step("Decrypting - stay on the home screen", r->done_count, r->res->files - r->res->left_out);
     } else if (!strncmp(l, "STOP", 4)) {
         snprintf(r->err, r->err_size, "%s", l + 4 + (l[4] == ' '));
         write_log(g_log_path, "Decryption stopped: %s", r->err);
+    } else if (!strncmp(l, "LEFT ", 5)) {
+        if (r->right_game) {
+            char **more = realloc(r->left, (size_t)(r->left_count + 1) * sizeof(*more));
+            if (more) r->left = more;
+            if (more && (r->left[r->left_count] = strdup(l + 5))) r->left_count++;
+            r->res->left_out++;
+        }
+        write_log(g_log_path, "Left encrypted, loading it would crash the console on %x.%02x: %s", firmware() >> 8, firmware() & 0xff, l + 5);
     } else if (!strncmp(l, "NOTE ", 5)) {
         write_log(g_log_path, "%s", l + 5);
     } else if (!strncmp(l, "CLEANUP", 7)) {
@@ -629,7 +655,9 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
         if (r.half[half].mount[0]) prune(p);
     }
     prune(GPUDEC_WORK "/encrypted");
-    res->encrypted = count_selfs(res->files, step);
+    res->encrypted = count_selfs(res->files, step, is_left_out, &r, &res->out_of_reach);
+    for (int i = 0; i < r.left_count; i++) free(r.left[i]);
+    free(r.left);
     write_log(g_log_path, "%d files were encrypted when copied, %d still are", selflist_count(), res->encrypted);
     return r.ended && r.right_game ? 0 : -1;
 }

@@ -344,6 +344,7 @@ static void handle_dump_presence(whb_req_t *req)
         if (n++) sb_puts(&sb, ",");
         sb_json_str(&sb, tok);
         sb_printf(&sb, ":\"%s\"", there == DUMP_PRESENT ? "present"
+                                 : there == DUMP_LEFT_OUT ? "leftout"
                                  : there == DUMP_INCOMPLETE ? "incomplete" : "absent");
     }
 

@@ -248,6 +248,8 @@ static void worker_resume(job_request_t *req)
         write_log(g_log_path, "Checksums: the list of this dump could not be brought up to date");
         if (!undone) undone = -1;
     }
+    for (int i = 0; i < DUMP_FOLDERS_MAX; i++)
+        if (req->folders[i][0]) dump_info_set_int(req->dest, req->folders[i], "leftOut", gpudec_all_it_can(&dec));
     for (int i = 0; undone == 0 && i < DUMP_FOLDERS_MAX; i++) {
         if (!req->folders[i][0]) continue;
         dump_info_set_string(req->dest, req->folders[i], "state", "done");
@@ -256,6 +258,9 @@ static void worker_resume(job_request_t *req)
 
     if (undone < 0)
         finish(JOB_FAILED, "INCOMPLETE, everything is decrypted but the checksum list could not be written: %s%s", req->dest, restart);
+    else if (gpudec_all_it_can(&dec))
+        finish(JOB_FAILED, "INCOMPLETE, %d executables stay encrypted, they cannot be decrypted on this firmware: %s - %d of %d decrypted%s",
+               undone, req->dest, gpudec_placed(&dec), todo, restart);
     else if (undone)
         finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s - %d of %d decrypted%s%s%s%s",
                undone, req->dest, gpudec_placed(&dec), todo, bad ? " (" : "", bad ? why : "", bad ? ")" : "", restart);
@@ -454,8 +459,10 @@ static void *worker(void *arg)
         if (dec.misplaced)
             write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
         undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;    /* one file can be both */
+        info.left_out = gpudec_all_it_can(&dec);
         if (dec.encrypted)
-            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, start the dump again to resume", dec.encrypted);
+            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, %s", dec.encrypted,
+                      info.left_out ? "they cannot be decrypted on this firmware" : "start the dump again to resume");
         if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
         printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
@@ -505,7 +512,9 @@ static void *worker(void *arg)
             printf_notification("Dump INCOMPLETE:\n%d files could not be copied, see the log.", copy_failed_count);
             finish(JOB_FAILED, "INCOMPLETE, %d files could not be copied: %s%s", copy_failed_count, req->dest, note);
         } else if (undone) {
-            finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s%s", undone, req->dest, note);
+            finish(JOB_FAILED, "INCOMPLETE, %d executables %s: %s%s", undone,
+                   info.left_out ? "stay encrypted, they cannot be decrypted on this firmware" : "are not usable, start the dump again to resume",
+                   req->dest, note);
         } else
             finish(JOB_DONE, "Dump complete: %s%s", req->dest, note);
     }
@@ -615,9 +624,10 @@ static int job_start_ex(const char *app_dir, const char *mount,
     /* the game's dump is none of a DLC-only job's business */
     dump_presence_t there = dlc_only ? DUMP_ABSENT
                                      : dump_presence(req->dest, app.title_id, app.is_ps4, cfg->split);
-    if (there == DUMP_PRESENT && !overwrite) {
+    if ((there == DUMP_PRESENT || there == DUMP_LEFT_OUT) && !overwrite) {
         if (err && err_size)
-            snprintf(err, err_size, "%s is already dumped in %s", app.title_id, req->dest);
+            snprintf(err, err_size, there == DUMP_PRESENT ? "%s is already dumped in %s" :
+                     "%s has an incomplete dump in %s, and the rest cannot be decrypted on this firmware", app.title_id, req->dest);
         free(req);
         pthread_mutex_unlock(&g_start_mtx);
         return JOB_ERR_EXISTS;
