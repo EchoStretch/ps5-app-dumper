@@ -219,6 +219,7 @@ static int init() {
     case 0x1422:
     case 0x1423:
     case 0x1440:
+    case 0x1442:
       pagertab_addr = KERNEL_ADDRESS_DATA_BASE + 0xE13E00;
       break;
       
