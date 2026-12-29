@@ -33,6 +33,8 @@ int fs_copy_file(const char *src, const char *dst);
    it fails with copy_stalled set, neither file may be closed. */
 int fs_copy_range(int src, off_t src_off, int dst, size_t size, SHA256_CTX *sum);
 int copy_file_track(const char *src, const char *dst);
+/* logs and counts a file that did not get into the dump */
+void copy_failed(const char *src, long long size, int err);
 void copy_dir_recursive_tracked(const char *src, const char *dst);
 void size_walker(const char *path, size_t *acc);
 void tree_walker(const char *path, size_t *acc, size_t *files);
@@ -44,6 +46,8 @@ extern size_t total_bytes_copied;
 extern size_t folder_files;         /* files of the running dump, 0 when not counted */
 extern size_t files_copied;
 extern int    copy_stalled;         /* a read or write never came back: only a restart helps */
+/* says whether the place a path is in went away for good (smbfs.c), NULL: never */
+extern int  (*copy_target_gone)(const char *path);
 extern int    copy_failed_count;    /* files the running dump could not copy whole */
 extern char current_copied[256];
 extern int progress_thread_run;
@@ -82,6 +86,7 @@ typedef struct {
     int  queue_delay;          /* seconds a queued title gets to load before its dump */
     int  dump_dlc;             /* 1 -> the DLC mounted with a title go along with it   */
     int  folder_titles;        /* 1 -> the game's title behind its dump folders' names */
+    int  check_free_space;     /* 0 -> start a dump that does not fit, config.ini only  */
 } dumper_config_t;
 
 /* ------------------------------------------------------------------ */

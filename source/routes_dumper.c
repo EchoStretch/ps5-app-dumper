@@ -235,6 +235,7 @@ static void handle_devices(whb_req_t *req)
     whb_config_json(&sb);
 
     sb_printf(&sb, ",\"configOnConsole\":%s", storage_is_internal() ? "true" : "false");
+    sb_printf(&sb, ",\"ps5Partial\":%s", gpudec_partial() ? "true" : "false");
 
     /* the page is waiting for a title it started: tell it when that title
        is up without a package mount, which no amount of waiting changes */
@@ -344,6 +345,7 @@ static void handle_dump_presence(whb_req_t *req)
         if (n++) sb_puts(&sb, ",");
         sb_json_str(&sb, tok);
         sb_printf(&sb, ":\"%s\"", there == DUMP_PRESENT ? "present"
+                                 : there == DUMP_LEFT_OUT ? "leftout"
                                  : there == DUMP_INCOMPLETE ? "incomplete" : "absent");
     }
 

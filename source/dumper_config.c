@@ -86,6 +86,14 @@ static const whb_cfg_key_t g_keys[] = {
                  "; dump_subdir_console -> the same below /data, when dumping to the console itself\n" },
     { .ini_name = "dump_subdir", .web_name = "dumpSubdir", .type = WHB_CFG_STRING,
       .flags = WHB_CFG_SUBDIR, .def_str = g_default_subdir, .if_empty = "homebrew" },
+    /* no web_name: on purpose only in this file, the page does not know it */
+    { .ini_name = "check_free_space", .type = WHB_CFG_BOOL, .def = 1,
+      .comment = "; === Free space ===\n"
+                 "; check_free_space = 1 -> a dump that does not fit is not started (default)\n"
+                 "; check_free_space = 0 -> start it anyway. The size shown is the real one: files are\n"
+                 ";                         stored uncompressed, often 2-3 times the installed size.\n"
+                 ";                         A dump that fills the drive is incomplete and useless, and\n"
+                 ";                         on the console's own storage the 10 GB reserve is gone too.\n" },
 };
 
 void cfg_snapshot(dumper_config_t *out)
@@ -104,6 +112,7 @@ void cfg_snapshot(dumper_config_t *out)
     out->queue_delay        = whb_config_int("queue_delay", 30);
     out->dump_dlc           = whb_config_int("dump_dlc", 1);
     out->folder_titles      = whb_config_int("folder_titles", 1);
+    out->check_free_space   = whb_config_int("check_free_space", 1);
     whb_config_str("dump_subdir", out->dump_subdir, sizeof(out->dump_subdir));
     whb_config_str("dump_subdir_console", out->dump_subdir_console, sizeof(out->dump_subdir_console));
     whb_config_unlock();

@@ -41,6 +41,7 @@ along with this program; see the file COPYING. If not, see
 typedef enum {
     DUMP_ABSENT = 0,     /* nothing there                                    */
     DUMP_INCOMPLETE,     /* started by us and never finished                 */
+    DUMP_LEFT_OUT,       /* unfinished, but this firmware cannot do the rest */
     DUMP_PRESENT         /* finished - or a folder we know nothing about     */
 } dump_presence_t;
 
@@ -60,6 +61,7 @@ typedef struct {
     uint64_t               bytes;
     time_t                 started;
     time_t                 finished;
+    int                    left_out;  /* 1: all it lacks is what gpudec_partial() is about */
 } dump_info_t;
 
 /* The game's title for the end of its folder names (folder_titles):

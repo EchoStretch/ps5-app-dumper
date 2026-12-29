@@ -22,6 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include <string.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -185,17 +186,19 @@ int dumplib_scan(dumplib_entry_t *out, int max, int with_internal)
         c.target = &targets[t];
         c.dirs = 0;
 
-        if (!targets[t].internal) { walk(&c, "", 0); continue; }
-        if (!with_internal) continue;
+        const int network = !strcmp(targets[t].fs, "smb");
+        if (!targets[t].internal && !network) { walk(&c, "", 0); continue; }
+        if (targets[t].internal && !with_internal) continue;
 
-        /* The console's storage is not crawled from the top: homebrew, and
-           wherever the settings send dumps on the console. */
+        /* Neither the console's storage nor somebody's NAS is crawled from
+           the top: homebrew, and wherever the settings send dumps there. */
         dumper_config_t cfg;
         cfg_snapshot(&cfg);
+        if (network && !cfg.dump_subdir[0]) walk(&c, "", SCAN_DEPTH);
         walk(&c, "homebrew", 1);
 
         char first[64];
-        snprintf(first, sizeof(first), "%s", cfg.dump_subdir_console);
+        snprintf(first, sizeof(first), "%s", network ? cfg.dump_subdir : cfg.dump_subdir_console);
         first[strcspn(first, "/")] = '\0';
         if (first[0] && strcmp(first, "homebrew") != 0) walk(&c, first, 1);
     }
@@ -595,10 +598,10 @@ static int is_executable_name(const char *name)
 static int is_plain_elf(const char *path)
 {
     unsigned char magic[4] = {0};
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    size_t n = fread(magic, 1, 4, f);
-    fclose(f);
+    int f = open(path, O_RDONLY);       /* a stream would fetch all of it from a share */
+    if (f < 0) return 0;
+    ssize_t n = read(f, magic, 4);
+    close(f);
     return n == 4 && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F';
 }
 

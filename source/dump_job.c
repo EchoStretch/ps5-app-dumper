@@ -175,7 +175,7 @@ static void worker_dlc_only(job_request_t *req)
     }
 
     uint64_t avail = 0;
-    if (free_bytes(req->dest, &avail) == 0 && estimate > avail) {
+    if (req->cfg.check_free_space && free_bytes(req->dest, &avail) == 0 && estimate > avail) {
         finish(JOB_FAILED, "Not enough space: the DLC need %.1f GB, the drive has %.1f GB free",
                estimate / 1073741824.0, avail / 1073741824.0);
         return;
@@ -248,6 +248,8 @@ static void worker_resume(job_request_t *req)
         write_log(g_log_path, "Checksums: the list of this dump could not be brought up to date");
         if (!undone) undone = -1;
     }
+    for (int i = 0; i < DUMP_FOLDERS_MAX; i++)
+        if (req->folders[i][0]) dump_info_set_int(req->dest, req->folders[i], "leftOut", gpudec_all_it_can(&dec));
     for (int i = 0; undone == 0 && i < DUMP_FOLDERS_MAX; i++) {
         if (!req->folders[i][0]) continue;
         dump_info_set_string(req->dest, req->folders[i], "state", "done");
@@ -256,6 +258,9 @@ static void worker_resume(job_request_t *req)
 
     if (undone < 0)
         finish(JOB_FAILED, "INCOMPLETE, everything is decrypted but the checksum list could not be written: %s%s", req->dest, restart);
+    else if (gpudec_all_it_can(&dec))
+        finish(JOB_FAILED, "INCOMPLETE, %d executables stay encrypted, they cannot be decrypted on this firmware: %s - %d of %d decrypted%s",
+               undone, req->dest, gpudec_placed(&dec), todo, restart);
     else if (undone)
         finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s - %d of %d decrypted%s%s%s%s",
                undone, req->dest, gpudec_placed(&dec), todo, bad ? " (" : "", bad ? why : "", bad ? ")" : "", restart);
@@ -354,7 +359,18 @@ static void *worker(void *arg)
     int on_console = strncmp(req->dest, storage_internal_root(), strlen(storage_internal_root())) == 0;
     uint64_t reserve = on_console ? INTERNAL_RESERVE : 0;
 
-    if (estimate && free_bytes(req->dest, &avail) == 0 && estimate + reserve > avail) {
+    /* Not all of the game is here: how much there is to copy is known once its
+       tables were read, so dump_ps5_ppsa_app() decides then. */
+    dump_room = 0;
+    const int known_space = req->cfg.check_free_space && estimate && free_bytes(req->dest, &avail) == 0;
+    if (!req->cfg.check_free_space)
+        write_log(g_log_path, "The free space is not checked (check_free_space = 0): the dump needs up to %.1f GB",
+                  estimate / 1073741824.0);
+    const int installed = req->app.is_ps4 ? 100 : title_installed_percent(req->app.title_id);
+    if (known_space && installed >= 0 && installed < 100 && avail > reserve + dlc_bytes)
+        dump_room = avail - reserve - dlc_bytes;
+
+    if (known_space && !dump_room && estimate + reserve > avail) {
         write_log(g_log_path, "Web UI: %s needs %llu MB, %s has %llu MB free",
                   req->app.dir, (unsigned long long)(estimate >> 20),
                   req->dest, (unsigned long long)(avail >> 20));
@@ -404,7 +420,22 @@ static void *worker(void *arg)
     char note[240] = "";
     int undone = 0;     /* executables that are still encrypted or were damaged on the way */
     if (copy_stalled) rc = -1;
-    if (gpudec && rc == 0 && !abort_requested()) {
+    if (gpudec && rc == 0 && !abort_requested() && !copy_failed_count) {
+        /* Decrypting can take the console down. What was copied is kept then:
+           with its list and as "incomplete", the dump goes on from there. */
+        if (sums_write(req->dest, set_step) >= 0) {
+            info.state = "incomplete";
+            info.finished = time(NULL);
+            info.bytes = app_bytes;
+            dump_info_write(req->dest, req->app.is_ps4, req->cfg.split, &info);
+        }
+        set_stage("Writing everything to the drive");
+        sync();
+    }
+    if (gpudec && rc == 0 && !abort_requested() && copy_failed_count)
+        /* it has to be dumped again anyway: no reason to close the game */
+        write_log(g_log_path, "Decryption skipped: %d files could not be copied", copy_failed_count);
+    else if (gpudec && rc == 0 && !abort_requested()) {
         gpudec_result_t dec;
         char why[96], dump[1024], patch[1024] = "";
         const int split = req->cfg.split;
@@ -428,8 +459,10 @@ static void *worker(void *arg)
         if (dec.misplaced)
             write_log(g_log_path, "INCOMPLETE: %d executables read back wrong, check the drive", dec.misplaced);
         undone = dec.encrypted > dec.misplaced ? dec.encrypted : dec.misplaced;    /* one file can be both */
+        info.left_out = gpudec_all_it_can(&dec);
         if (dec.encrypted)
-            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, start the dump again to resume", dec.encrypted);
+            write_log(g_log_path, "INCOMPLETE: %d executables are still encrypted, %s", dec.encrypted,
+                      info.left_out ? "they cannot be decrypted on this firmware" : "start the dump again to resume");
         if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
         printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
@@ -449,6 +482,15 @@ static void *worker(void *arg)
         write_log(g_log_path, "STALLED: %s", current_copied);
         finish(JOB_FAILED, "The PS5 stopped answering while copying a file. Restart it now, from its own menu");
         printf_notification("Dump failed: a file could not be read.\nRestart the PS5 now.");
+    } else if (rc == DUMP_NO_ROOM) {
+        info.state = "failed";
+        const double needs = (folder_size_current + dlc_bytes) / 1073741824.0;
+        write_log(g_log_path, "Not enough space: the files that are here take %.1f GB, %.1f GB are free", needs, avail / 1073741824.0);
+        if (on_console)
+            finish(JOB_FAILED, "Not enough space on the console: the dump needs %.1f GB and %d GB have to "
+                               "stay free, but only %.1f GB are left", needs, (int)(INTERNAL_RESERVE >> 30), avail / 1073741824.0);
+        else
+            finish(JOB_FAILED, "Not enough space: the dump needs %.1f GB, the drive has %.1f GB free", needs, avail / 1073741824.0);
     } else if (rc == DUMP_PARTS_UNKNOWN) {
         info.state = "failed";
         finish(JOB_FAILED, "Parts of this game were never installed, usually other languages, and the dumper cannot tell "
@@ -462,13 +504,17 @@ static void *worker(void *arg)
         finish(JOB_FAILED, "Dump failed with code %d", rc);
     } else {
         /* anything but "done" shows as unfinished and is dumped again by the queue */
-        info.state = copy_failed_count || undone ? "incomplete" : "done";
+        /* "incomplete" can be resumed, which does the executables alone: a dump
+           that lacks files is not one of those */
+        info.state = copy_failed_count ? "failed" : undone ? "incomplete" : "done";
         if (copy_failed_count) {
             write_log(g_log_path, "INCOMPLETE: %d files could not be copied, see \"Copy FAILED\" above", copy_failed_count);
             printf_notification("Dump INCOMPLETE:\n%d files could not be copied, see the log.", copy_failed_count);
             finish(JOB_FAILED, "INCOMPLETE, %d files could not be copied: %s%s", copy_failed_count, req->dest, note);
         } else if (undone) {
-            finish(JOB_FAILED, "INCOMPLETE, %d executables are not usable, start the dump again to resume: %s%s", undone, req->dest, note);
+            finish(JOB_FAILED, "INCOMPLETE, %d executables %s: %s%s", undone,
+                   info.left_out ? "stay encrypted, they cannot be decrypted on this firmware" : "are not usable, start the dump again to resume",
+                   req->dest, note);
         } else
             finish(JOB_DONE, "Dump complete: %s%s", req->dest, note);
     }
@@ -578,9 +624,10 @@ static int job_start_ex(const char *app_dir, const char *mount,
     /* the game's dump is none of a DLC-only job's business */
     dump_presence_t there = dlc_only ? DUMP_ABSENT
                                      : dump_presence(req->dest, app.title_id, app.is_ps4, cfg->split);
-    if (there == DUMP_PRESENT && !overwrite) {
+    if ((there == DUMP_PRESENT || there == DUMP_LEFT_OUT) && !overwrite) {
         if (err && err_size)
-            snprintf(err, err_size, "%s is already dumped in %s", app.title_id, req->dest);
+            snprintf(err, err_size, there == DUMP_PRESENT ? "%s is already dumped in %s" :
+                     "%s has an incomplete dump in %s, and the rest cannot be decrypted on this firmware", app.title_id, req->dest);
         free(req);
         pthread_mutex_unlock(&g_start_mtx);
         return JOB_ERR_EXISTS;

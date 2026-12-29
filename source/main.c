@@ -29,6 +29,7 @@ along with this program; see the file COPYING. If not, see
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
 #include "version.h"
+#include "smbfs.h"
 #include "utils.h"
 
 #define VERSION DUMPER_VERSION
@@ -107,6 +108,7 @@ static void *auto_dump_thread(void *arg)
     dumper_config_t *cfg = (dumper_config_t *)arg;
 
     sleep(AUTO_DUMP_DELAY);
+    smbfs_settle(8);
 
     app_entry_t *apps = calloc(APP_SCAN_MAX, sizeof(*apps));
     target_entry_t *targets = calloc(TARGET_SCAN_MAX, sizeof(*targets));
@@ -118,13 +120,15 @@ static void *auto_dump_thread(void *arg)
     } else if (app_scan(apps, APP_SCAN_MAX) <= 0) {
         problem = "no game is running";
     } else {
-        /* the writable drive with the most room, as the web UI picks it;
-           the console's own storage only when there is no drive at all */
+        /* the writable drive with the most room, as the web UI picks it; a
+           network share only when there is no drive, and the console's own
+           storage when there is neither */
+        #define RANK(t) ((t).internal ? 0 : strcmp((t).fs, "smb") ? 2 : 1)
         int count = target_scan(targets, TARGET_SCAN_MAX), best = -1;
         for (int i = 0; i < count; i++) {
             if (!targets[i].writable) continue;
-            if (best < 0 || (targets[best].internal && !targets[i].internal) ||
-                (targets[best].internal == targets[i].internal &&
+            if (best < 0 || RANK(targets[i]) > RANK(targets[best]) ||
+                (RANK(targets[i]) == RANK(targets[best]) &&
                  targets[i].free_bytes > targets[best].free_bytes))
                 best = i;
         }
@@ -175,6 +179,11 @@ int main(void)
     dumper_config_t cfg;
     cfg_snapshot(&cfg);
 
+    char shares[256];       /* on the console, not on a stick: passwords are in it */
+    snprintf(shares, sizeof(shares), "%s/homebrew/%s/smb.ini", storage_internal_root(), dumper_app()->data_dirname);
+    smbfs_init(shares, dumper_busy);
+    copy_target_gone = smbfs_gone;
+
     /* headless is what enable_webui = 0 asks for - auto_start alone is not */
     if (!cfg.enable_webui)
         return run_headless(&cfg);
@@ -183,6 +192,7 @@ int main(void)
         schedule_auto_dump(&cfg);
 
     routes_dumper_init();
+    smb_routes_init();
 
     if (whb_serve(0) != 0) {
         printf_notification("Web UI failed to start, dumping directly instead");

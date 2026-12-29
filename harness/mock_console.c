@@ -328,8 +328,9 @@ int dump_dlc_folder(const char *s, const char *name, const char *title_id, const
 }
 
 /* decryption by the GPU is the console's own business; HARNESS_GPUDEC=1 plays
-   its steps, for the page */
+   its steps, for the page; HARNESS_GPUDEC_PARTIAL=1 leaves one file encrypted */
 int gpudec_available(void) { return getenv("HARNESS_GPUDEC") != NULL; }
+int gpudec_partial(void) { return getenv("HARNESS_GPUDEC_PARTIAL") != NULL; }
 int gpudec_used(void) { return 0; }
 int gpudec_resume(const char *a, const char *d, const char *b, const char *p, gpudec_step_t step, char *e, size_t n)
 { (void)a; (void)d; (void)b; (void)p; (void)step; (void)e; (void)n; return 1; }
@@ -338,6 +339,7 @@ int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f
     (void)a; (void)d; (void)b; (void)p; (void)f; (void)e; (void)n;
     memset(r, 0, sizeof(*r));
     r->files = r->good = 44;
+    if (gpudec_partial()) { r->good--; r->left_out = r->encrypted = r->out_of_reach = 1; }
     for (int i = 0; i < 44; i++) { step("Loading the executables - keep the game open", i, 44); usleep(50000); }
     step("Closing the game - if it stays open, close it yourself", 0, 0); sleep(3);
     for (int i = 0; i <= 44; i++) { step("Decrypting - stay on the home screen", i, 44); usleep(50000); }
@@ -345,6 +347,7 @@ int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f
     return 0;
 }
 
+uint64_t dump_room;
 int dump_ps5_ppsa_app(const char *s, const char *dir, const char *dest, int a, int b, int c)
 { (void)s; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 

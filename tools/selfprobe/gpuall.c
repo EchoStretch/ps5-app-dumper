@@ -153,20 +153,27 @@ static int copy_in(file_t *f) {
     return ok ? open_copy(f) : -1;
 }
 
+/* Returns where the program headers are, -1 when it is not as expected. */
+static off_t read_elf_header(int fd, struct sce_self_header *h, Elf64_Ehdr *e) {
+    if (pread(fd, h, sizeof(*h), 0) != sizeof(*h) ||
+        (h->magic != SELF_PROSPERO_MAGIC && h->magic != SELF_ORBIS_MAGIC)) return -1;
+    off_t at = sizeof(*h) + h->segment_count * sizeof(struct sce_self_segment_header);
+    if (pread(fd, e, sizeof(*e), at) != sizeof(*e) || memcmp(e->e_ident, ELFMAG, 4) ||
+        e->e_phnum > MAX_SEG || e->e_phoff != sizeof(*e)) return -1;
+    return at + sizeof(*e);
+}
+
+static off_t info_offset(off_t phdrs, int phnum) { return (phdrs + phnum * sizeof(Elf64_Phdr) + 15) & ~15l; }
+
 static int read_headers(file_t *f) {
     struct sce_self_header h;
     uint8_t info[0x40];
-    if (pread(f->fd, &h, sizeof(h), 0) != sizeof(h) ||
-        (h.magic != SELF_PROSPERO_MAGIC && h.magic != SELF_ORBIS_MAGIC)) return -1;
-    off_t at = sizeof(h) + h.segment_count * sizeof(struct sce_self_segment_header);
-    if (pread(f->fd, &f->e, sizeof(f->e), at) != sizeof(f->e) || memcmp(f->e.e_ident, ELFMAG, 4) ||
-        f->e.e_phnum > MAX_SEG || f->e.e_phoff != sizeof(f->e)) return -1;
-    at += sizeof(f->e);
+    off_t at = read_elf_header(f->fd, &h, &f->e);
+    if (at < 0) return -1;
     f->phnum = f->e.e_phnum;
     ssize_t n = f->phnum * sizeof(f->p[0]);
     if (pread(f->fd, f->p, n, at) != n) return -1;
-    at = (at + n + 15) & ~15l;
-    if (pread(f->fd, info, sizeof(info), at) != sizeof(info)) return -1;
+    if (pread(f->fd, info, sizeof(info), info_offset(at, f->phnum)) != sizeof(info)) return -1;
     memcpy(f->digest, info + 0x20, 32);
     for (int i = 0; i < f->phnum; i++) {
         const Elf64_Phdr *p = &f->p[i];
@@ -175,6 +182,50 @@ static int read_headers(file_t *f) {
         if (p->p_offset + p->p_filesz > f->elf_size) f->elf_size = p->p_offset + p->p_filesz;
     }
     return f->elf_size >= sizeof(f->e) + n ? 0 : -1;
+}
+
+/* For the log: whether there was room left if the console goes down. */
+static const char *memory_left(void) {
+    static char s[96];
+    uint64_t v[2] = {0, 0};
+    static const char *const n[2] = {"vm.stats.vm.v_free_count", "vm.stats.vm.v_wire_count"};
+    const uint64_t page = (uint64_t)getpagesize();
+    for (int i = 0; i < 2; i++) {
+        size_t l = sizeof(v[i]);
+        if (sysctlbyname(n[i], &v[i], &l, NULL, 0)) return "free memory unknown";
+    }
+    snprintf(s, sizeof(s), "%lu MB free, %lu MB in fixed use", (unsigned long)(v[0] * page >> 20), (unsigned long)(v[1] * page >> 20));
+    return s;
+}
+
+/* -1 when it cannot be told: loading it anyway could take the console down. */
+static int must_leave_out(const file_t *f, unsigned fw) {
+    struct sce_self_header h;
+    Elf64_Ehdr e;
+    char p[1200];
+    uint64_t program;
+    snprintf(p, sizeof(p), SANDBOX "/%s", f->rel);
+    int fd = open(p, O_RDONLY);
+    if (fd < 0) return -1;
+    off_t at = read_elf_header(fd, &h, &e);
+    int ok = at >= 0 && pread(fd, &program, sizeof(program), info_offset(at, e.e_phnum)) == sizeof(program);
+    close(fd);
+    return !ok ? -1 : gpudec_leave_out(fw, h.magic == SELF_PROSPERO_MAGIC, program);
+}
+
+static int leave_out(unsigned fw) {
+    int kept = 0, left = 0;
+    if (!gpudec_leaves_out(fw)) return 0;
+    for (int i = 0; i < count; i++) {
+        int rc = must_leave_out(&files[i], fw);
+        if (rc < 0) { TELL("STOP error 2: %s", files[i].rel); return -1; }
+        if (rc) {
+            TELL("LEFT %s", files[i].rel);
+            left++;
+        } else files[kept++] = files[i];
+    }
+    count = kept;
+    return left;
 }
 
 static void drop(file_t *f) {
@@ -188,12 +239,15 @@ static int load_segments(file_t *f) {
         for (int i = 0; i < f->phnum; i++) {
             const uint64_t len = f->p[i].p_filesz;
             if (!wanted(&f->p[i]) || !!(f->p[i].p_flags & PF_X) != x) continue;
+            const char *name = strrchr(f->rel, '/') ? strrchr(f->rel, '/') + 1 : f->rel;
+            if (f->size > (off_t)LOCK_STEP) TELL("part %s: segment %d, %lu KB, %s", name, i, (unsigned long)(len >> 10), memory_left());
             uint8_t *m = map_self_segment(f->fd, &f->p[i], i);
             if (m == MAP_FAILED) { TELL("NOTE skipped %s: segment %d map refused, errno %d", f->rel, i, errno); drop(f); return -1; }
             f->seg[i] = m;
             for (uint64_t o = 0; o < len; o += LOCK_STEP) {
                 uint64_t n = len - o < LOCK_STEP ? len - o : LOCK_STEP;
-                if (len > LOCK_STEP) TELL(".");     /* a sign of life, the dumper waits for it */
+                /* also a sign of life, the dumper waits for it */
+                if (o) TELL("part %s: segment %d, %lu of %lu MB, %s", name, i, (unsigned long)(o >> 20), (unsigned long)(len >> 20), memory_left());
                 if (mlock(m + o, n)) {
                     TELL("NOTE skipped %s: segment %d page in refused at %lx, errno %d", f->rel, i, (unsigned long)o, errno);
                     drop(f);
@@ -399,9 +453,12 @@ int main(void) {
     TELL("STEP A executables of %s", roots[0]);
     if (!listed_files())
         for (int i = 0; i < root_count; i++) find_files(roots[i], 0);
+    int left = leave_out(kernel_get_fw_version() >> 16);
+    if (left < 0) return 1;
     qsort(files, count, sizeof(files[0]), by_size);
     for (int i = 0; i < count; i++) total += files[i].size;
     TELL("%d files, %lu MB", count, (unsigned long)(total >> 20));
+    if (!count && left && !too_many) { TELL("END 0 of 0"); return 0; }
     if (!count || too_many) { TELL("STOP %s", too_many ? "too many executables" : "error 1"); return 1; }
     mkdir(ROOT, 0755);
     need = total * 3 + (256ul << 20); /* copies, results, room to spare */

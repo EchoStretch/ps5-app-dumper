@@ -35,6 +35,8 @@ static uint64_t g_bytes, g_langs;       /* languages whose folders are left out 
 static char     g_game[1024];
 static char   **g_files;                /* single files that are left out, below g_game */
 static int      g_file_count;
+static uint64_t *g_hashes;              /* the names of the files that are left out, sorted */
+static int      g_hash_count;
 
 void playgo_skip_reset(void)
 {
@@ -45,6 +47,9 @@ void playgo_skip_reset(void)
     free(g_files);
     g_files = NULL;
     g_file_count = 0;
+    free(g_hashes);
+    g_hashes = NULL;
+    g_hash_count = 0;
 }
 uint64_t playgo_skip_bytes(void) { return g_bytes; }
 int      playgo_skip_count(void) { return g_count; }
@@ -67,6 +72,111 @@ static uint8_t *load(const char *dir, const char *name, size_t *size)
 static uint16_t u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t u64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+
+static uint64_t rotl(uint64_t v, int n) { return v << n | v >> (64 - n); }
+
+/* How playgo-hash-table.dat names a file: its path below the game, in capitals.
+   Checked with the 2077 files of Hogwarts Legacy, FF VII Rebirth and
+   Cyberpunk 2077, all of them were found. */
+static uint64_t path_hash(const char *path)
+{
+    const uint64_t seed = 0x92ca8aab26a24f51ULL, round = 0x8000000080008081ULL;
+    uint64_t a = seed, b = rotl(seed, 11), c = rotl(seed, 23), word = 0;
+    size_t left = strlen(path);
+    for (;; left -= 8) {
+        const int n = left > 8 ? 8 : (int)left;
+        word = 0;
+        for (int i = 0; i < n; i++) word |= (uint64_t)(uint8_t)toupper((unsigned char)*path++) << (8 * i);
+        if (left <= 8) break;
+        a ^= word;
+        const uint64_t x = rotl(rotl(c ^ b, 5) ^ a, 53), y = rotl(rotl(c ^ a, 17) ^ b, 11);
+        c = rotl(rotl(b ^ a, 1) ^ c, 59);
+        a = (~y & c) ^ x ^ round;
+        b = (~c & x) ^ y;
+        c ^= ~x & y;
+    }
+    const uint64_t d = word ^ a ^ 0x09bbb761a41bc44dULL;
+    const uint64_t x = rotl(c ^ b, 5) ^ d, y = rotl(c ^ d, 17) ^ b, z = rotl(b ^ d, 1) ^ c;
+    return (~rotl(y, 11) & rotl(z, 59)) ^ rotl(x, 53) ^ round;
+}
+
+static int find_hash(const uint64_t *t, int n, uint64_t h)
+{
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (t[mid] < h) lo = mid + 1; else hi = mid;
+    }
+    return lo < n && t[lo] == h ? lo : -1;
+}
+
+typedef struct {
+    const uint64_t *hash;       /* one per file of the package, sorted */
+    const uint8_t  *chunk;      /* and its chunk, 16 bits each */
+    uint8_t        *seen;
+    size_t          base;
+    int             count, unknown, bad;
+} map_t;
+
+/* Looks up every file of the game. */
+static void walk_map(const char *dir, map_t *m, int depth)
+{
+    DIR *d = depth < 24 ? opendir(dir) : NULL;
+    struct dirent *e;
+    if (!d) { m->bad = 1; return; }
+    while (!m->bad && (e = readdir(d))) {
+        char p[1024];
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (snprintf(p, sizeof(p), "%s/%s", dir, e->d_name) >= (int)sizeof(p) || stat(p, &st)) { m->bad = 1; break; }
+        if (S_ISDIR(st.st_mode)) { walk_map(p, m, depth + 1); continue; }
+        const int i = find_hash(m->hash, m->count, path_hash(p + m->base));
+        if (i < 0) {
+            if (m->unknown++ < 5) write_log(g_log_path, "Not in the package's file list: %s", p + m->base);
+            continue;
+        }
+        if (m->seen[i]) { m->bad = 1; break; }
+        m->seen[i] = 1;
+        if (g_missing[u16(m->chunk + 2 * i)]) { g_count++; g_bytes += (uint64_t)st.st_size; }
+    }
+    closedir(d);
+}
+
+/* playgo-hash-table.dat: at 0x08 where the list starts, at 0x0c its size, then
+   the hash of every file's name, in the order of playgo-ficm.dat. With it the
+   chunk of every file is known, whatever it is called. Believed only when all
+   files of the missing chunks are found, and no file is one it does not list.
+   Returns 0 when it cannot be used. */
+static int load_map(const char *sce_sys, const char *game, const uint8_t *chunk, uint32_t files, int lost)
+{
+    size_t size = 0;
+    uint8_t *b = load(sce_sys, "playgo-hash-table.dat", &size);
+    int ok = b && size >= 0x38 && files && !memcmp(b + 0x18, "\x7f" "FLT", 4) && u32(b + 8) <= size &&
+             u32(b + 12) <= size - u32(b + 8) && u32(b + 12) / 8 == files;
+    uint64_t *hash = ok ? malloc((size_t)files * 8) : NULL;
+    uint8_t  *seen = calloc(files ? files : 1, 1);
+    if (!hash || !seen) ok = 0;
+    if (ok) memcpy(hash, b + u32(b + 8), (size_t)files * 8);
+    free(b);
+    for (uint32_t i = 1; ok && i < files; i++) if (hash[i] <= hash[i - 1]) ok = 0;
+    if (ok) {
+        map_t m = { .hash = hash, .chunk = chunk, .seen = seen, .base = strlen(game) + 1, .count = (int)files };
+        walk_map(game, &m, 0);
+        ok = !m.bad && !m.unknown && g_count == lost;
+        write_log(g_log_path, "The package lists %u files, %d of them in chunks that are not here; found %d of those, "
+                              "%d files are not in its list%s", files, lost, g_count, m.unknown, ok ? "" : " - not used");
+    }
+    if (ok) {
+        for (uint32_t i = 0; i < files; i++) if (g_missing[u16(chunk + 2 * i)]) hash[g_hash_count++] = hash[i];
+        g_hashes = hash;
+    } else {
+        free(hash);
+        g_count = 0;
+        g_bytes = 0;
+    }
+    free(seen);
+    return ok;
+}
 
 /* playgo-chunk.dat: "plgx", the number of chunks at 0x0a, and from 0xc0 on
    offset and size of its tables. [0] 32 bytes per chunk: how many extents it
@@ -312,8 +422,7 @@ int playgo_skip_load(const char *title_id, const char *sce_sys, const char *game
     }
 
     /* playgo-ficm.dat: at 0x08 where the list starts, at 0x0c its size, then
-       the chunk of every file. The files are in the order of a hash of their
-       names, so only how many each chunk has can be read here. */
+       the chunk of every file, in the order of a hash of their names. */
     int *has = calloc(CHUNKS_MAX, sizeof(int));
     if (!f || !has || !t || fs < 16 || u32(f + 8) > fs || u32(f + 12) > fs - u32(f + 8)) known = 0;
     for (uint32_t i = 0; known && i < u32(f + 12) / 2; i++) {
@@ -321,8 +430,8 @@ int playgo_skip_load(const char *title_id, const char *sce_sys, const char *game
         if (n >= chunks) known = 0;
         else { has[n]++; lost += g_missing[n]; }
     }
-    if (known && lost) {
-        /* The names are believed when they account for every file of the chunks
+    if (known && lost && !load_map(sce_sys, game, f + u32(f + 8), u32(f + 12) / 2, lost)) {
+        /* Without that list: the names are believed when they account for every file of the chunks
            that are missing, and those are large enough for what the chunk takes
            in the package (compressed there). A chunk that is here may hold more
            than its name says: movies, or the "optional" paks of others. */
@@ -361,10 +470,10 @@ int playgo_skip_load(const char *title_id, const char *sce_sys, const char *game
             known = named_rule(game, chunks, has, stored, names, bytes) && g_count == lost;
             for (int i = 0; i < CHUNKS_MAX; i++) if (names[i] > has[i]) known = 0;
         }
-        if (g_missing[0]) known = 0;
         free(names);
         free(bytes);
     }
+    if (lost && g_missing[0]) known = 0;    /* what the game cannot start without */
     free(f);
     free(has);
     free(stored);
@@ -382,6 +491,7 @@ int playgo_skip(const char *path)
 {
     const size_t base = strlen(g_game);
     if (!g_active || strncmp(path, g_game, base)) return 0;
+    if (g_hashes) return find_hash(g_hashes, g_hash_count, path_hash(path + base)) >= 0;
     const int c = chunk_of(path);
     if (c >= 0) return g_missing[c];
     for (int i = 0; i < g_file_count; i++) if (!strcmp(g_files[i], path + base)) return 1;

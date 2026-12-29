@@ -23,6 +23,9 @@ int dump_dlc_folder(const char *sandbox, const char *name, const char *title_id,
 
 /* returned when files are missing on the console and it is not known which */
 #define DUMP_PARTS_UNKNOWN (-4)
+/* returned when the files that are here take more than dump_room */
+#define DUMP_NO_ROOM (-5)
+extern uint64_t dump_room;      /* bytes the game's files may take, 0: not asked */
 
 int dump_ps5_ppsa_app(
     const char *sandbox,

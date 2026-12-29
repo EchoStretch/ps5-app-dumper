@@ -39,11 +39,21 @@ along with this program; see the file COPYING. If not, see
 static inline int gpudec_proven(unsigned fw) { return fw == 0x1400 || fw == 0x1410; }
 static inline int gpudec_firmware(unsigned fw)
 {
-    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440;
+    return gpudec_proven(fw) || fw == 0x1420 || fw == 0x1422 || fw == 0x1423 || fw == 0x1440 || fw == 0x1442;
+}
+
+/* Paging in the code of a PS5 game's eboot.bin takes 14.42 down; its modules, program id 45..., are fine. */
+static inline int gpudec_leaves_out(unsigned fw) { return fw == 0x1442; }
+static inline int gpudec_leave_out(unsigned fw, int ps5_self, uint64_t program)
+{
+    return gpudec_leaves_out(fw) && ps5_self && program >> 56 != 0x45;
 }
 
 /* 1 on a firmware the method may be used on */
 int gpudec_available(void);
+
+/* 1 on a firmware where some executables have to stay encrypted */
+int gpudec_partial(void);
 
 /* 1 when the console has to be restarted before it can be used again */
 int gpudec_used(void);
@@ -55,9 +65,17 @@ typedef struct {
     int unverified; /* placed, SHA-256 differs for no known reason */
     int misplaced;  /* wrong when read back from the dump      */
     int encrypted;  /* SELFs left anywhere in the dump         */
+    int left_out;   /* of files: not tried, see gpudec_leave_out() */
+    int out_of_reach; /* of encrypted: those that were left out */
 } gpudec_result_t;
 
 static inline int gpudec_placed(const gpudec_result_t *r) { return r->good + r->uncheckable + r->unverified; }
+
+/* 1 when another run could not add anything to the dump */
+static inline int gpudec_all_it_can(const gpudec_result_t *r)
+{
+    return r->encrypted && r->encrypted == r->out_of_reach && !r->misplaced;
+}
 
 /* An original with debug data has its section table behind that, and the SELF
    leaves both out: the header names a table that lies past the last stored

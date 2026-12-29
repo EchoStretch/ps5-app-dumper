@@ -23,6 +23,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/stat.h>
 
 #include "dump_store.h"
+#include "gpudec.h"
 #include "version.h"
 
 /* ------------------------------------------------------------------ */
@@ -239,12 +240,13 @@ void dump_info_write(const char *dest, int is_ps4, int split, const dump_info_t 
             "  \"started\": %lld,\n"
             "  \"finished\": %lld,\n"
             "  \"bytes\": %llu,\n"
+            "  \"leftOut\": %d,\n"
             "  \"settings\": { \"decrypt\": %d, \"fself\": %d, \"backport\": %d, "
             "\"ps4BackportLevel\": %d, \"ps5BackportLevel\": %d, \"split\": %d }\n"
             "}\n",
             info->title_id, title, folders[i], info->state,
             (long long)info->started, (long long)info->finished,
-            (unsigned long long)info->bytes,
+            (unsigned long long)info->bytes, info->left_out,
             info->cfg->enable_decrypter, info->cfg->enable_elf2fself, info->cfg->enable_backport,
             info->cfg->ps4_backport_level, info->cfg->ps5_backport_level, info->cfg->split);
 
@@ -257,6 +259,15 @@ void dump_info_write(const char *dest, int is_ps4, int split, const dump_info_t 
 /* ------------------------------------------------------------------ */
 /*  Presence                                                           */
 /* ------------------------------------------------------------------ */
+
+/* On another firmware, or once the method can do them all, it is resumable again. */
+static int all_it_can(const char *dest, const char *folder)
+{
+    char state[16] = {0};
+    int left_out = 0;
+    return gpudec_partial() && dump_info_string(dest, folder, "state", state, sizeof(state)) == 0 &&
+           !strcmp(state, "incomplete") && dump_info_int(dest, folder, "leftOut", &left_out) == 0 && left_out;
+}
 
 dump_presence_t dump_presence(const char *dest, const char *title_id,
                               int is_ps4, int split)
@@ -276,10 +287,10 @@ dump_presence_t dump_presence(const char *dest, const char *title_id,
         /* A folder without an info file is not ours to judge: it may be a
            dump from an older version, or something else entirely. It
            counts as present and is never removed unasked. */
-        if (info_read(info, "state", state, sizeof(state)) == 0 && strcmp(state, "done") != 0)
-            return DUMP_INCOMPLETE;
-
-        result = DUMP_PRESENT;
+        if (info_read(info, "state", state, sizeof(state)) == 0 && strcmp(state, "done") != 0) {
+            if (!all_it_can(dest, found[k])) return DUMP_INCOMPLETE;
+            result = DUMP_LEFT_OUT;
+        } else if (result != DUMP_LEFT_OUT) result = DUMP_PRESENT;
       }
     }
 
@@ -316,7 +327,7 @@ int dump_resumable(const char *dest, const char *title_id, int is_ps4, int split
         if (n > 1) return 0;                    /* which one is meant? */
         if (!n) continue;
         if (dump_info_string(dest, found[0], "state", state, sizeof(state)) != 0 ||
-            strcmp(state, "incomplete") != 0) return 0;
+            strcmp(state, "incomplete") != 0 || all_it_can(dest, found[0])) return 0;
         memcpy(out[i], found[0], 64);
         any = 1;
     }
@@ -465,7 +476,7 @@ int dump_info_set_string(const char *dest, const char *folder, const char *key, 
 
 int dump_info_set_int(const char *dest, const char *folder, const char *key, int value)
 {
-    char path[512], buf[2048], needle[48], tail[2048];
+    char path[512], buf[2048], needle[56], tail[2048];
     info_path(dest, folder, path, sizeof(path));
     FILE *f = fopen(path, "r");
     if (!f) return -1;
@@ -475,12 +486,17 @@ int dump_info_set_int(const char *dest, const char *folder, const char *key, int
 
     snprintf(needle, sizeof(needle), "\"%s\": ", key);
     char *p = strstr(buf, needle);
-    if (!p) return -1;
-    p += strlen(needle);
-    char *rest = p;
-    while (*rest >= '0' && *rest <= '9') rest++;
-    snprintf(tail, sizeof(tail), "%s", rest);
-    snprintf(p, sizeof(buf) - (size_t)(p - buf), "%d%s", value, tail);
+    if (p) {
+        p += strlen(needle);
+        char *rest = p;
+        while (*rest >= '0' && *rest <= '9') rest++;
+        snprintf(tail, sizeof(tail), "%s", rest);
+        snprintf(p, sizeof(buf) - (size_t)(p - buf), "%d%s", value, tail);
+    } else {            /* written by a version that did not have it */
+        if (!(p = strstr(buf, "\"settings\": "))) return -1;
+        snprintf(tail, sizeof(tail), "%s", p);
+        snprintf(p, sizeof(buf) - (size_t)(p - buf), "%s%d,\n  %s", needle, value, tail);
+    }
 
     f = fopen(path, "w");
     if (!f) return -1;

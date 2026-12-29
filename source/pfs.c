@@ -26,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include "utils.h"
 #include "selflist.h"
 #include "sha256.h"
+#include "spelling.h"
 #include "sums.h"
 
 #define BUFFER_SIZE   0x100000   /* 1 MB: from here on in blocks, read ahead */
@@ -73,8 +74,13 @@ static int copy_plain(int pfs_fd, uint64_t src_off, int out_fd, uint64_t size, S
 static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
                       uint64_t size, pfs_progress_cb progress)
 {
+    errno = 0;
     int out_fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (out_fd < 0) return -1;
+    if (out_fd < 0) {
+        copy_failed(dst_path, (long long)size, errno);
+        sums_fail(dst_path);
+        return -1;
+    }
 
     SHA256_CTX ctx, *sum = sums_on() ? &ctx : NULL;
     unsigned char first[4] = {0};
@@ -100,10 +106,14 @@ static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
     if (size < BUFFER_SIZE || no_aio)
         ret = copy_plain(pfs_fd, src_off, out_fd, size, sum);
 
+    int err = ret != 0 ? errno : 0;
     /* closing a file with a transfer pending can hang as well */
-    if (!(ret != 0 && copy_stalled) && close(out_fd) != 0) ret = -1;
+    if (!(ret != 0 && copy_stalled) && close(out_fd) != 0 && ret == 0) { ret = -1; err = errno; }
 
-    if (ret != 0) sums_fail(dst_path);
+    if (ret != 0) {
+        sums_fail(dst_path);
+        if (!abort_requested()) copy_failed(dst_path, (long long)size, err);
+    }
     else if (sum) {
         uint8_t hash[32];
         sha256_final(sum, hash);
@@ -132,6 +142,7 @@ static void parse_dir(int pfs_fd, const struct pfs_header_t *hdr,
 
         while (pos < end) {
             if (abort_requested() || copy_stalled) return;
+            if (!dry_run && copy_target_gone && copy_target_gone(parent_path)) return;
 
             struct dirent_t ent;
             if (lseek(pfs_fd, pos, SEEK_SET) < 0 ||
@@ -156,6 +167,7 @@ static void parse_dir(int pfs_fd, const struct pfs_header_t *hdr,
             char *full_path = strcat_alloc(parent_path, name);
             free(name);
             if (!full_path) return;
+            if (!dry_run) spelling_fix(full_path);
 
             if (ent.type == 2 && level > 0) {
                 if (dry_run) {
@@ -183,6 +195,7 @@ int unpfs(const char *pfs_path, const char *out_dir, pfs_progress_cb progress)
 {
     if (!pfs_path || !out_dir) return -1;
 
+    int ret = 0;
     int pfs_fd = open(pfs_path, O_RDONLY, 0);
     if (pfs_fd < 0) return -1;
 
@@ -222,17 +235,20 @@ int unpfs(const char *pfs_path, const char *out_dir, pfs_progress_cb progress)
     copy_start_time = time(NULL);
     current_copied[0] = '\0';
 
+    const int failed_before = copy_failed_count;
+
     /* === CREATE ROOT DIR === */
     mkdir(out_dir, 0777);
 
     /* === REAL EXTRACTION WITH PROGRESS === */
     parse_dir(pfs_fd, hdr, inodes, (uint32_t)hdr->superroot_ino,
               0, out_dir, 0, progress, NULL);
+    ret = copy_failed_count > failed_before ? -1 : 0;
 
 cleanup:
     free(inodes);
     free(hdr);
     if (copy_stalled) return -1;    /* a read may still be pending on it */
     close(pfs_fd);
-    return 0;
+    return ret;
 }

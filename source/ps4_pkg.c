@@ -22,6 +22,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/stat.h>
 #include <errno.h>
 
+#include "spelling.h"
 #include "ps4_pkg.h"
 #include "utils.h"
 #include "selflist.h"
@@ -228,6 +229,7 @@ int unpkg_ps4(const char *pkgfn, const char *tidpath) {
 
         char full[512];
         snprintf(full, sizeof(full), "%s/%s", out_dir, clean);
+        spelling_fix(full);
 
         char *dir = strdup(full);
         char *p = strrchr(dir, '/');
@@ -243,11 +245,21 @@ int unpkg_ps4(const char *pkgfn, const char *tidpath) {
         int out = open(full, O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (out != -1) {
             selflist_note(full, buf, sz);
-            if (write(out, buf, sz) == (ssize_t)sz) sums_add_buffer(full, buf, sz);
-            else sums_fail(full);
-            close(out);
+            int err = write(out, buf, sz) == (ssize_t)sz ? 0 : errno ? errno : EIO;
+            if (close(out) != 0 && !err) err = errno;
+            if (err) {
+                sums_fail(full);
+                copy_failed(full, sz, err);
+                free(buf);
+                continue;
+            }
+            sums_add_buffer(full, buf, sz);
             extracted++;
             write_log(g_log_path, "unpkg: Extracted %s (%u bytes)", clean, sz);
+        } else if (errno != EISDIR && errno != ENOTDIR && errno != EINVAL && errno != ENAMETOOLONG) {
+            /* the drive's fault, not an entry that is no file */
+            copy_failed(full, sz, errno);
+            sums_fail(full);
         }
         free(buf);
     }
