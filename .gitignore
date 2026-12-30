@@ -9,3 +9,5 @@ dist/
 harness/out/
 examples/*/build/
 test-build.mk
+# a program we embed, not one we build
+!assets/fpkg/*.elf

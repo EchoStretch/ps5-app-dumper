@@ -34,6 +34,7 @@ int  sums_on(void);
 void sums_add(const char *path, const uint8_t hash[32], const void *first, size_t size);
 void sums_add_buffer(const char *path, const void *data, size_t size);
 void sums_fail(const char *path);
+void sums_forget(const char *folder);   /* all below it */
 void sums_skip(const char *path);       /* not on the console, so not in the dump */
 /* Takes over the list of a dump that is continued. -1 when there is none that
    is whole, or files are missing from the dump by it. */

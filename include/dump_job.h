@@ -44,7 +44,7 @@ typedef struct {
     int         step_done;
     int         step_total;       /* 0 when it cannot be said          */
     time_t      step_started;
-    char        message[256];     /* result or error description       */
+    char        message[640];     /* result or error description       */
     uint64_t    total_bytes;
     uint64_t    copied_bytes;
     time_t      started;

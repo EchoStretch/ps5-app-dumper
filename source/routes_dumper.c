@@ -28,6 +28,7 @@ along with this program; see the file COPYING. If not, see
 #include "app_launch.h"
 #include "dump_job.h"
 #include "dump_queue.h"
+#include "fpkg.h"
 #include "dump_store.h"
 #include "gpudec.h"
 #include "dump_library.h"
@@ -204,6 +205,8 @@ static void handle_devices(whb_req_t *req)
         job_dest_path(targets[i].mount, &cfg_now, dest, sizeof(dest));
 
         int n = dump_list_incomplete(dest, cut, DUMP_LIST_MAX);
+        const int folders_end = n;
+        n += fpkg_list(dest, cut + n, DUMP_LIST_MAX - n);
         for (int k = 0; k < n; k++) {
             /* the dump in progress is unfinished too, but not abandoned */
             job_status_t running;
@@ -224,8 +227,11 @@ static void handle_devices(whb_req_t *req)
             sb_puts(&sb, ",\"state\":");
             sb_json_str(&sb, cut[k].state);
             char folders[DUMP_FOLDERS_MAX][64];
+            char work[512];
+            fpkg_work_dir(dest, cut[k].title_id, work, sizeof(work));
             sb_printf(&sb, ",\"resumable\":%s}", gpudec_available() && cfg_now.enable_decrypter &&
-                      dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders)
+                      (k >= folders_end ? cfg_now.ps4_fpkg && fpkg_begun(work) : !(cfg_now.ps4_fpkg && !strncmp(cut[k].title_id, "CUSA", 4)) &&
+                      dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders))
                       ? "true" : "false");
         }
     }
@@ -341,7 +347,10 @@ static void handle_dump_presence(whb_req_t *req)
     for (char *tok = strtok(list, ","); tok && n < QUEUE_MAX; tok = strtok(NULL, ",")) {
         if (strlen(tok) != 9) continue;
 
-        dump_presence_t there = dump_presence(dest, tok, strncmp(tok, "CUSA", 4) == 0, cfg.split);
+        dumper_config_t own = cfg;
+        const int is_ps4 = strncmp(tok, "CUSA", 4) == 0;
+        fpkg_settings(&own, is_ps4);
+        dump_presence_t there = fpkg_presence(dest, tok, is_ps4, &own);
         if (n++) sb_puts(&sb, ",");
         sb_json_str(&sb, tok);
         sb_printf(&sb, ":\"%s\"", there == DUMP_PRESENT ? "present"
@@ -369,7 +378,8 @@ static void handle_dump_delete(whb_req_t *req)
     char dest[384];
     job_dest_path(mount, &cfg, dest, sizeof(dest));
 
-    if (dump_remove_incomplete(dest, folder) != 0) {
+    const int package = !strncmp(folder, FPKG_WORK_PREFIX, strlen(FPKG_WORK_PREFIX));
+    if (package ? fpkg_discard(dest, folder + strlen(FPKG_WORK_PREFIX)) != 0 : dump_remove_incomplete(dest, folder) != 0) {
         whb_send_error(req, 409, "not an unfinished dump of this tool - nothing was deleted");
         return;
     }

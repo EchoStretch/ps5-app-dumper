@@ -28,6 +28,14 @@ along with this program; see the file COPYING. If not, see
 #include "sha256.h"
 
 int read_npwr_id(const char *npbind_path, char *npwr_out, size_t out_size);
+
+/* One trophy set of an npbind.dat: its NPWR id, and the number its file goes
+   by (trophyNN). */
+struct npbind_set {
+    char id[16];
+    int  number;
+};
+int read_npbind_sets(const char *npbind_path, struct npbind_set *sets, int max);
 int fs_copy_file(const char *src, const char *dst);
 /* size bytes of src from src_off on, to the start of dst; sum may be NULL. When
    it fails with copy_stalled set, neither file may be closed. */
@@ -78,6 +86,7 @@ typedef struct {
     int  enable_elf2fself;
     int  enable_logging;
     int  split;                /* 0-3, PS4 only */
+    int  ps4_fpkg;             /* 1 -> a PS4 game becomes a package, not a folder */
     int  enable_webui;         /* 1 -> serve the web UI instead of dumping right away */
     int  web_port;
     int  auto_start;           /* 1 -> legacy behaviour: dump the running app and exit */

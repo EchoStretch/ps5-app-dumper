@@ -56,6 +56,11 @@ static const whb_cfg_key_t g_keys[] = {
                  "; 1 = app only (CUSAxxxxx-app/)\n"
                  "; 2 = patch only (CUSAxxxxx-patch/)\n"
                  "; 3 = both split (CUSAxxxxx-app/ + CUSAxxxxx-patch/)\n" },
+    { .ini_name = "ps4_fpkg", .web_name = "ps4Fpkg", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; === PS4 Output ===\n"
+                 "; ps4_fpkg = 0 -> folders (default)\n"
+                 "; ps4_fpkg = 1 -> a package to install, the update merged into it. It needs about\n"
+                 ";                 the space the installed game takes; split and fself do not apply\n" },
     { .ini_name = "enable_webui", .web_name = "enableWebui", .type = WHB_CFG_BOOL, .def = 1,
       .comment = "; === Web UI ===\n"
                  "; enable_webui = 1 -> serve the web interface (default)\n"
@@ -106,6 +111,7 @@ void cfg_snapshot(dumper_config_t *out)
     out->enable_elf2fself   = whb_config_int("enable_elf2fself", 0);
     out->enable_logging     = whb_config_int("enable_logging", 1);
     out->split              = whb_config_int("split", 3);
+    out->ps4_fpkg           = whb_config_int("ps4_fpkg", 0);
     out->enable_webui       = whb_config_int("enable_webui", 1);
     out->web_port           = whb_config_int("web_port", whb_app()->default_port);
     out->auto_start         = whb_config_int("auto_start", 0);

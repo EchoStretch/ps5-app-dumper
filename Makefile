@@ -31,6 +31,8 @@ WHB_SOURCES := $(filter-out source/web_assets.c source/tile_assets.c source/self
                             $(wildcard source/*.c))
 # the 14.xx decryption helper, a payload of its own that source/gpudec.c starts
 WHB_SOURCES += build/gpudec_elf.c
+# Dump Forge's PS4 package writer, a payload of its own that source/fpkg.c starts
+WHB_SOURCES += build/fpkg_elf.c
 WHB_SOURCES += $(SMB_LIBS)
 # the dumper's pretend console is harness/, which fakes titles and drives too
 WHB_NO_SIM  := 1
@@ -43,6 +45,11 @@ build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/sel
 
 build/gpudec_elf.c: build/gpudec.elf
 	$(WHB_ROOT)/tools/bin2c.sh $< gpudec_elf > $@
+
+# Built in ps5-dump-forge: ps5/build-helper.sh there, then copied here (assets/fpkg/README.md).
+build/fpkg_elf.c: assets/fpkg/ps4-fpkg-helper.elf
+	@mkdir -p build
+	$(WHB_ROOT)/tools/bin2c.sh $< fpkg_elf > $@
 
 clean: clean-legacy
 clean-legacy:

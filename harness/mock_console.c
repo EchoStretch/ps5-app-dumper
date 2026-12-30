@@ -23,6 +23,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <time.h>
+#include <sys/socket.h>
 
 #include "gpudec.h"
 #include "app_scan.h"
@@ -345,6 +346,24 @@ int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f
     for (int i = 0; i <= 44; i++) { step("Decrypting - stay on the home screen", i, 44); usleep(50000); }
     for (int i = 0; i < 44 && !abort_requested(); i++) { step("Checking the dump", i, 44); usleep(100000); }
     return 0;
+}
+
+/* the package writer: HARNESS_FPKG_HELPER names a ps4-fpkg-helper built for this
+   machine, which then really runs (FPKG_WORK tells it where GPUDEC_WORK is) */
+int unpfs_loose, ps4_trophies_locked;
+const unsigned char fpkg_elf[] = {0};
+const size_t fpkg_elf_len = 0;
+int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t n)
+{
+    (void)elf; (void)len;
+    const char *helper = getenv("HARNESS_FPKG_HELPER");
+    int s[2];
+    if (!helper || socketpair(AF_UNIX, SOCK_STREAM, 0, s)) { snprintf(err, n, "elfldr does not answer on port 9021"); return -1; }
+    pid_t pid = fork();
+    if (pid == 0) { setenv("FPKG_WORK", GPUDEC_WORK, 1); dup2(s[1], 1); close(s[0]); close(s[1]); execl(helper, helper, (char *)NULL); _exit(127); }
+    close(s[1]);
+    if (pid < 0) { close(s[0]); snprintf(err, n, "it could not be started"); return -1; }
+    return s[0];
 }
 
 uint64_t dump_room;

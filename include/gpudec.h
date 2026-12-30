@@ -90,6 +90,10 @@ static inline int gpudec_cut_off(uint64_t shoff, uint16_t shnum, uint16_t shents
    files; total 0 where that cannot be said. */
 typedef void (*gpudec_step_t)(const char *what, int done, int total);
 
+/* Has elfldr run a program; what it prints arrives on the socket this returns.
+   -1 and why when it could not be started. */
+int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t err_size);
+
 /* For a dump that was copied whole but not decrypted whole. Finds what is
    encrypted still or does not match the SHA-256 in the game's own file (or, where
    that cannot match, has other headers than it), and has

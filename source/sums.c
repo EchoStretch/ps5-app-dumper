@@ -97,6 +97,19 @@ void sums_add_buffer(const char *path, const void *data, size_t size)
 void sums_fail(const char *path) { put(path, FAILED, NULL); }
 void sums_skip(const char *path) { put(path, NOT_HERE, NULL); }
 
+void sums_forget(const char *folder)
+{
+    char root[PATH_MAX];
+    int kept = 0;
+    snprintf(root, sizeof(root), "%s/", folder);
+    squeeze(root);
+    for (int i = 0; i < g_count; i++) {
+        if (!strncmp(g_sums[i].path, root, strlen(root))) free(g_sums[i].path);
+        else g_sums[kept++] = g_sums[i];
+    }
+    g_count = kept;
+}
+
 int sums_load(const char *folder)
 {
     char line[PATH_MAX + 80], path[PATH_MAX];

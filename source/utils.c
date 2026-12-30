@@ -249,6 +249,56 @@ int read_npwr_id(const char *npbind_path, char *npwr_out, size_t out_size)
     return -1;
 }
 
+static uint64_t be_get(const unsigned char *p, int bytes)
+{
+    uint64_t v = 0;
+    while (bytes--) v = v << 8 | *p++;
+    return v;
+}
+
+/* The trophy sets an npbind.dat names, at most `max`. Returns how many, 0 when
+   it has none or is damaged.
+   A header of 0x80 bytes (record size at 0x10, record count at 0x18), then the
+   records, each a run of fields: tag, length (16 bit, big endian), value. Tag
+   0x10 is the NPWR id, tag 0x11 the set's number as text. The number is not
+   the record's place: a game can have one set, number 1. */
+int read_npbind_sets(const char *npbind_path, struct npbind_set *sets, int max)
+{
+    unsigned char head[0x80], rec[0x400];
+    int found = 0;
+    FILE *fp = fopen(npbind_path, "rb");
+    if (!fp) return 0;
+
+    if (fread(head, 1, sizeof(head), fp) == sizeof(head) && be_get(head, 4) == 0xD294A018u) {
+        const uint64_t size = be_get(head + 0x10, 8), count = be_get(head + 0x18, 8);
+        for (uint64_t i = 0; size >= 4 && size <= sizeof(rec) && i < count && found < max; i++) {
+            char id[16] = {0};
+            int number = -1;
+            if (fread(rec, 1, size, fp) != size) break;
+            for (size_t at = 0; at + 4 <= size; ) {
+                const unsigned tag = (unsigned)be_get(rec + at, 2);
+                const size_t   len = (size_t)be_get(rec + at + 2, 2);
+                const unsigned char *v = rec + at + 4;
+                if (!tag || len > size - at - 4) break;
+                if (tag == 0x10 && len == 12 && !memcmp(v, "NPWR", 4)) {
+                    size_t k = 4;
+                    while (k < 12 && (isdigit(v[k]) || v[k] == '_')) k++;
+                    if (k == 12) memcpy(id, v, 12);     /* it goes into a path */
+                } else if (tag == 0x11 && len && isdigit(v[0])) {
+                    number = v[0] - '0';
+                    if (len > 1 && isdigit(v[1])) number = number * 10 + v[1] - '0';
+                }
+                at += 4 + len;
+            }
+            if (!id[0] || number < 0) continue;
+            memcpy(sets[found].id, id, sizeof(id));
+            sets[found++].number = number;
+        }
+    }
+    fclose(fp);
+    return found;
+}
+
 #define BUF_SIZE 0x800000
 
 typedef struct async_result {

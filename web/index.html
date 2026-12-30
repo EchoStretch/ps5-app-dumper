@@ -553,6 +553,16 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
               <button type="button" class="mini" id="c-browse-console">Browse</button>
             </div>
           </div>
+          <div class="row" id="row-fpkg">
+            <div class="txt">
+              <div class="label">PS4 output</div>
+              <div class="hint" id="fpkg-hint">A folder, or a package to install</div>
+            </div>
+            <div class="seg" id="c-fpkg" role="group" aria-label="PS4 output">
+              <button type="button" data-v="0">Folder</button>
+              <button type="button" data-v="1">fPKG</button>
+            </div>
+          </div>
           <div class="row" id="row-split">
             <div class="txt">
               <div class="label">PS4 split mode</div>
@@ -1715,6 +1725,13 @@ function applyConfig(c){
     b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === c.split));
   });
 
+  Array.prototype.forEach.call($("c-fpkg").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4Fpkg ? 1 : 0)));
+  });
+  $("fpkg-hint").textContent = !c.ps4Fpkg ? "A folder, or a package to install"
+    : c.enableDecrypter ? "One package with the update merged in, about as large as the installed game. DLC stay folders."
+    : "Needs \u201cDecrypt executables\u201d";
+
   var on = !!c.enableBackport;
   $("row-bp5").style.opacity = on ? "1" : ".45";
   $("row-bp4").style.opacity = on ? "1" : ".45";
@@ -1736,7 +1753,9 @@ function collectConfig(){
   Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(b){
     if(b.getAttribute("aria-pressed") === "true") split = Number(b.getAttribute("data-v"));
   });
+  var fpkg = $("c-fpkg").querySelector('[aria-pressed="true"]');
   return {
+    ps4Fpkg:         fpkg && fpkg.getAttribute("data-v") === "1" ? 1 : 0,
     enableDecrypter: $("c-decrypt").checked ? 1 : 0,
     enableLogging:   $("c-logging").checked ? 1 : 0,
     dumpDlc:         $("c-dlc") && $("c-dlc").checked ? 1 : 0,
@@ -1781,12 +1800,13 @@ function wireSettings(){
   $("c-subdir").addEventListener("change", saveConfig);
   $("c-subdir-console").addEventListener("change", saveConfig);
   $("c-qdelay").addEventListener("change", saveConfig);
-  Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(b){
-    b.addEventListener("click", function(){
-      Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(o){
-        o.setAttribute("aria-pressed", String(o === b));
+  ["c-split", "c-fpkg"].forEach(function(id){
+    var all = $(id).querySelectorAll("button");
+    Array.prototype.forEach.call(all, function(b){
+      b.addEventListener("click", function(){
+        Array.prototype.forEach.call(all, function(o){ o.setAttribute("aria-pressed", String(o === b)); });
+        saveConfig();
       });
-      saveConfig();
     });
   });
 }
@@ -1843,7 +1863,8 @@ function updatePlatformOptions(){
   var p = platformsInView();
 
   /* PS4-only: split layout + PS4 SDK target. PS5-only: PS5 SDK target. */
-  $("row-split").hidden = !p.ps4;
+  $("row-fpkg").hidden  = !p.ps4;
+  $("row-split").hidden = !p.ps4 || !!(state.config && state.config.ps4Fpkg);
   $("row-bp4").hidden   = !p.ps4;
   $("row-bp5").hidden   = !p.ps5;
 

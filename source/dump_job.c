@@ -28,7 +28,9 @@ along with this program; see the file COPYING. If not, see
 #include "dump_library.h"
 #include "app_scan.h"
 #include "dump_store.h"
+#include "fpkg.h"
 #include "gpudec.h"
+#include "pfs.h"
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
 #include "playgo_skip.h"
@@ -50,6 +52,7 @@ static uint64_t        g_dlc_bytes = 0;
 typedef struct {
     app_entry_t     app;
     char            dest[384];
+    char            out[384];       /* dest, but for a package: dest is its working folder then */
     dumper_config_t cfg;
     int             resume;         /* only decrypt what is still missing */
     char            folders[DUMP_FOLDERS_MAX][64];  /* of the dump that is resumed */
@@ -199,6 +202,40 @@ static void worker_dlc_only(job_request_t *req)
     }
 }
 
+/* The folders ps4_dumper.c makes below dest; "" for one this dump has not got. */
+static void ps4_dump_dirs(const job_request_t *req, char *dump, char *patch, size_t size)
+{
+    const int split = req->cfg.split;
+    dump[0] = patch[0] = '\0';
+    if (!split || (split & 1))
+        snprintf(dump, size, "%s/%s%s%s", req->dest, req->app.title_id, split ? "-app0" : "", g_folder_suffix);
+    if (req->app.patch_dir[0] && (!split || (split & 2)))
+        snprintf(patch, size, "%s/%s%s%s", req->dest, req->app.title_id, split ? "-patch0" : "", g_folder_suffix);
+}
+
+/* Everything is decrypted: the package gets it. The working folder goes once
+   the package is there and checked. 0, or -1 with the job ended. */
+static int finish_package(job_request_t *req, const char *dump, const char *patch, const char *note)
+{
+    char made[600] = "", why[240] = "";
+    if (fpkg_finish(req->dest, req->out, dump, patch, set_step, made, sizeof(made), why, sizeof(why)) != 0) {
+        const int again = fpkg_begun(req->dest);
+        if (abort_requested())
+            finish(JOB_ABORTED, "Stopped, the package is unfinished%s", again ? ". Start the dump again to resume" : "");
+        else
+            finish(JOB_FAILED, "INCOMPLETE, the package could not be finished: %s%s", why,
+                   again ? ". Start the dump again to resume" : ". Dump the game anew");
+        printf_notification("The package could not be finished, see the log.");
+        return -1;
+    }
+    set_stage("Cleaning up");
+    if (fpkg_discard(req->out, req->app.title_id) != 0)
+        write_log(g_log_path, "Warning: %s could not be removed completely, it is not needed any more", req->dest);
+    finish(JOB_DONE, "Package complete: %s%s", made, note);
+    printf_notification("Package finished:\n%s", strrchr(made, '/') ? strrchr(made, '/') + 1 : made);
+    return 0;
+}
+
 /* The files are all there; only the executables that did not come out are done
    again. Until that worked the dump stays "incomplete" on the drive, so it can
    be tried as often as it takes. */
@@ -250,12 +287,17 @@ static void worker_resume(job_request_t *req)
     }
     for (int i = 0; i < DUMP_FOLDERS_MAX; i++)
         if (req->folders[i][0]) dump_info_set_int(req->dest, req->folders[i], "leftOut", gpudec_all_it_can(&dec));
-    for (int i = 0; undone == 0 && i < DUMP_FOLDERS_MAX; i++) {
+    /* a package is not done before finish_package() */
+    for (int i = 0; undone == 0 && !req->cfg.ps4_fpkg && i < DUMP_FOLDERS_MAX; i++) {
         if (!req->folders[i][0]) continue;
         dump_info_set_string(req->dest, req->folders[i], "state", "done");
         dump_info_set_int(req->dest, req->folders[i], "finished", (int)time(NULL));
     }
 
+    if (undone == 0 && req->cfg.ps4_fpkg) {
+        finish_package(req, dump, patch, restart);
+        return;
+    }
     if (undone < 0)
         finish(JOB_FAILED, "INCOMPLETE, everything is decrypted but the checksum list could not be written: %s%s", req->dest, restart);
     else if (gpudec_all_it_can(&dec))
@@ -333,7 +375,9 @@ static void *worker(void *arg)
     dump_info_write(req->dest, req->app.is_ps4, req->cfg.split, &info);
 
     set_stage("Measuring");
-    uint64_t estimate = app_size(&req->app);
+    uint64_t estimate = req->cfg.ps4_fpkg ? fpkg_installed_size(req->app.title_id) : 0;
+    if (estimate) estimate += estimate / 50 + (256ull << 20);   /* packed alike, and the executables beside it */
+    else          estimate = app_size(&req->app);
 
     uint64_t dlc_bytes = 0;
     for (int i = 0; req->cfg.dump_dlc && i < req->app.dlc_count; i++) {
@@ -396,9 +440,11 @@ static void *worker(void *arg)
               req->cfg.ps4_backport_level, req->cfg.ps5_backport_level, req->cfg.split);
 
     if (req->app.is_ps4) {
+        unpfs_loose = req->cfg.ps4_fpkg;
         rc = dump_ps4_cusa_app(SANDBOX_PATH, req->app.dir, req->app.patch_dir,
                                req->dest, req->cfg.enable_decrypter,
                                req->cfg.enable_elf2fself, req->cfg.enable_backport);
+        unpfs_loose = 0;
     } else {
         rc = dump_ps5_ppsa_app(SANDBOX_PATH, req->app.dir, req->dest,
                                req->cfg.enable_decrypter,
@@ -413,11 +459,18 @@ static void *worker(void *arg)
         write_log(g_log_path, "DLC: %d mounted, left out (dump_dlc = 0)", req->app.dlc_count);
     for (int i = 0; req->cfg.dump_dlc && rc == 0 && !abort_requested() && i < req->app.dlc_count; i++) {
         set_stage("Dumping DLC");
-        rc = dump_dlc_folder(SANDBOX_PATH, req->app.dlc[i], req->app.title_id, req->dest);
+        rc = dump_dlc_folder(SANDBOX_PATH, req->app.dlc[i], req->app.title_id, req->out);
     }
 
+    char dump[1024] = "", patch[1024] = "", pack_why[240] = "";
+    if (req->app.is_ps4) ps4_dump_dirs(req, dump, patch, sizeof(dump));
+    else                 snprintf(dump, sizeof(dump), "%s/%s%s", req->dest, req->app.dir, g_folder_suffix);
+    if (req->cfg.ps4_fpkg && rc == 0 && !abort_requested() && !copy_stalled && !copy_failed_count &&
+        fpkg_begin(req->dest, req->app.dir, dump, req->app.patch_dir, patch, set_step, pack_why, sizeof(pack_why)) != 0)
+        rc = -1;
+
     /* Last of all, as the game gets closed for it. */
-    char note[240] = "";
+    char note[480] = "";
     int undone = 0;     /* executables that are still encrypted or were damaged on the way */
     if (copy_stalled) rc = -1;
     if (gpudec && rc == 0 && !abort_requested() && !copy_failed_count) {
@@ -432,26 +485,21 @@ static void *worker(void *arg)
         set_stage("Writing everything to the drive");
         sync();
     }
+    if (req->app.is_ps4 && ps4_trophies_locked)
+        snprintf(note, sizeof(note), ". WARNING: %d trophy set%s still encrypted, a console that has not got %s closes the game: "
+                                     "start every part of the original once, then dump it again",
+                 ps4_trophies_locked, ps4_trophies_locked > 1 ? "s are" : " is", ps4_trophies_locked > 1 ? "them" : "it");
     if (gpudec && rc == 0 && !abort_requested() && copy_failed_count)
         /* it has to be dumped again anyway: no reason to close the game */
         write_log(g_log_path, "Decryption skipped: %d files could not be copied", copy_failed_count);
     else if (gpudec && rc == 0 && !abort_requested()) {
         gpudec_result_t dec;
-        char why[96], dump[1024], patch[1024] = "";
-        const int split = req->cfg.split;
-        if (!req->app.is_ps4)
-            snprintf(dump, sizeof(dump), "%s/%s%s", req->dest, req->app.dir, g_folder_suffix);
-        else {      /* the folders ps4_dumper.c makes */
-            dump[0] = '\0';
-            if (!split || (split & 1))
-                snprintf(dump, sizeof(dump), "%s/%s%s%s", req->dest, req->app.title_id, split ? "-app0" : "", g_folder_suffix);
-            if (req->app.patch_dir[0] && (!split || (split & 2)))
-                snprintf(patch, sizeof(patch), "%s/%s%s%s", req->dest, req->app.title_id, split ? "-patch0" : "", g_folder_suffix);
-        }
+        char why[96];
         if (req->cfg.enable_backport)
             write_log(g_log_path, "Backport is not done with this decryption method");
         int bad = gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, req->cfg.enable_elf2fself, set_step, &dec, why, sizeof(why));
-        snprintf(note, sizeof(note), " - %d of %d executables decrypted%s%s%s%s",
+        const size_t used = strlen(note);
+        snprintf(note + used, sizeof(note) - used, " - %d of %d executables decrypted%s%s%s%s",
                  gpudec_placed(&dec), dec.files, bad ? " (" : "", bad ? why : "", bad ? ")" : "",
                  gpudec_used() ? ". Restart the PS5" : "");
         write_log(g_log_path, "Decryption: %d of %d good, %d cannot be checked, %d not verified, %d encrypted files left in the dump%s%s",
@@ -472,6 +520,11 @@ static void *worker(void *arg)
     /* after everything that still changes a file */
     if (rc == 0 && !abort_requested() && sums_write(req->dest, set_step) < 0 && !abort_requested())
         write_log(g_log_path, "Checksums: no complete list for this dump");
+    if (req->cfg.ps4_fpkg && req->cfg.dump_dlc && req->app.dlc_count && rc == 0 && !abort_requested()) {
+        sums_forget(req->dest);         /* the DLC beside the package have lists of their own */
+        if (sums_write(req->out, set_step) < 0)
+            write_log(g_log_path, "Checksums: no complete list for the DLC");
+    }
     sums_reset(0);
     if (playgo_skip_count())
         snprintf(note + strlen(note), sizeof(note) - strlen(note), " - left out %d files this console never installed", playgo_skip_count());
@@ -499,6 +552,9 @@ static void *worker(void *arg)
         info.state = "aborted";
         finish(JOB_ABORTED, "Dump stopped, %s is incomplete", req->dest);
         printf_notification("Dump stopped by user");
+    } else if (pack_why[0]) {
+        info.state = "failed";
+        finish(JOB_FAILED, "The package could not be made: %s", pack_why);
     } else if (rc != 0) {
         info.state = "failed";
         finish(JOB_FAILED, "Dump failed with code %d", rc);
@@ -515,6 +571,16 @@ static void *worker(void *arg)
             finish(JOB_FAILED, "INCOMPLETE, %d executables %s: %s%s", undone,
                    info.left_out ? "stay encrypted, they cannot be decrypted on this firmware" : "are not usable, start the dump again to resume",
                    req->dest, note);
+        } else if (req->cfg.ps4_fpkg) {
+            /* until the package is there, this is a dump that can be resumed */
+            info.state = "incomplete";
+            info.finished = time(NULL);
+            info.bytes = app_bytes;
+            dump_info_write(req->dest, req->app.is_ps4, req->cfg.split, &info);
+            finish_package(req, dump, patch, note);
+            log_use_general();
+            free(req);
+            return NULL;
         } else
             finish(JOB_DONE, "Dump complete: %s%s", req->dest, note);
     }
@@ -605,7 +671,19 @@ static int job_start_ex(const char *app_dir, const char *mount,
     req->cfg = *cfg;
     req->dlc_only = dlc_only;
     req->started = time(NULL);
-    job_dest_path(mount, cfg, req->dest, sizeof(req->dest));
+    job_dest_path(mount, cfg, req->out, sizeof(req->out));
+    fpkg_settings(&req->cfg, app.is_ps4 && !dlc_only);
+    cfg = &req->cfg;
+    if (cfg->ps4_fpkg && !cfg->enable_decrypter) {
+        free(req);
+        FAIL("a package needs decrypted executables - switch on Decrypt executables, or choose folders as PS4 output");
+    }
+    if (cfg->ps4_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
+        free(req);
+        FAIL("a package cannot be written to a network share - pick a drive, or choose folders as PS4 output");
+    }
+    if (cfg->ps4_fpkg) fpkg_work_dir(req->out, app.title_id, req->dest, sizeof(req->dest));
+    else               snprintf(req->dest, sizeof(req->dest), "%s", req->out);
 
     if (dlc_only && !app.dlc_count) {
         free(req);
@@ -623,18 +701,20 @@ static int job_start_ex(const char *app_dir, const char *mount,
 
     /* the game's dump is none of a DLC-only job's business */
     dump_presence_t there = dlc_only ? DUMP_ABSENT
-                                     : dump_presence(req->dest, app.title_id, app.is_ps4, cfg->split);
+                                     : fpkg_presence(req->out, app.title_id, app.is_ps4, cfg);
     if ((there == DUMP_PRESENT || there == DUMP_LEFT_OUT) && !overwrite) {
         if (err && err_size)
             snprintf(err, err_size, there == DUMP_PRESENT ? "%s is already dumped in %s" :
-                     "%s has an incomplete dump in %s, and the rest cannot be decrypted on this firmware", app.title_id, req->dest);
+                     "%s has an incomplete dump in %s, and the rest cannot be decrypted on this firmware", app.title_id, req->out);
         free(req);
         pthread_mutex_unlock(&g_start_mtx);
         return JOB_ERR_EXISTS;
     }
-    req->resume = there == DUMP_INCOMPLETE && !overwrite && cfg->enable_decrypter && gpudec_available() &&
+    /* without what was packed there is nothing to go on from */
+    const int lost = cfg->ps4_fpkg && !fpkg_begun(req->dest);
+    req->resume = there == DUMP_INCOMPLETE && !lost && !overwrite && cfg->enable_decrypter && gpudec_available() &&
                   dump_resumable(req->dest, app.title_id, app.is_ps4, cfg->split, req->folders);
-    if (there == DUMP_INCOMPLETE && !req->resume && !overwrite &&
+    if (there == DUMP_INCOMPLETE && !req->resume && !overwrite && !lost &&
         dump_worth_keeping(req->dest, app.title_id, app.is_ps4, cfg->split)) {
         if (err && err_size)
             snprintf(err, err_size, "%s has a dump in %s that was copied whole or renamed", app.title_id, req->dest);
@@ -643,6 +723,13 @@ static int job_start_ex(const char *app_dir, const char *mount,
         return JOB_ERR_EXISTS;
     }
     req->remove_first = (there != DUMP_ABSENT) && !req->resume;
+
+    if (req->remove_first && cfg->ps4_fpkg) {
+        /* a finished package stays until the new one takes its name */
+        write_log(g_log_path, "Removing the unfinished package of %s in %s", app.title_id, req->out);
+        fpkg_discard(req->out, app.title_id);
+        req->remove_first = 0;
+    }
 
     mkdirs(req->dest);
     if (!dir_exists(req->dest)) {
@@ -678,7 +765,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     strncpy(g_status.app_dir,  app.dir,      sizeof(g_status.app_dir) - 1);
     strncpy(g_status.title,    app.title,    sizeof(g_status.title) - 1);
     strncpy(g_status.title_id, app.title_id, sizeof(g_status.title_id) - 1);
-    strncpy(g_status.dest,     req->dest,    sizeof(g_status.dest) - 1);
+    strncpy(g_status.dest,     req->out,     sizeof(g_status.dest) - 1);
     strncpy(g_status.stage,    "Preparing",  sizeof(g_status.stage) - 1);
     pthread_mutex_unlock(&g_mtx);
 

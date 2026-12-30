@@ -76,4 +76,8 @@ typedef void (*pfs_progress_cb)(uint64_t copied, uint64_t total, const char *cur
 /* --------------------------------------------------------------------- */
 int unpfs(const char *pfs_path, const char *out_dir, pfs_progress_cb progress);
 
+/* 1: unpfs() copies sce_sys and the executables only, the rest goes straight
+   into a package (fpkg.h). */
+extern int unpfs_loose;
+
 #endif /* PFS_H */

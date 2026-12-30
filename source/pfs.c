@@ -19,8 +19,10 @@ along with this program; see the file COPYING. If not, see
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "pfs.h"
 #include "utils.h"
@@ -71,9 +73,34 @@ static int copy_plain(int pfs_fd, uint64_t src_off, int out_fd, uint64_t size, S
     return copied == size ? 0 : -1;
 }
 
+int unpfs_loose = 0;
+
+/* path is below the dump folder, whose length is g_root */
+static size_t g_root;
+
+static int is_loose(int pfs_fd, uint64_t src_off, const char *path, uint64_t size)
+{
+    unsigned char first[4];
+    const char *rel = path + g_root;
+    while (*rel == '/') rel++;
+    if (!strncasecmp(rel, "sce_sys/", 8)) return 1;
+    if (size < sizeof(first)) return 0;
+    /* one that cannot be read is copied, where that is noticed */
+    return pread(pfs_fd, first, sizeof(first), (off_t)src_off) != sizeof(first) || is_self_magic(first, sizeof(first));
+}
+
 static int copy_chunk(int pfs_fd, uint64_t src_off, const char *dst_path,
                       uint64_t size, pfs_progress_cb progress)
 {
+    if (unpfs_loose) {
+        char dir[1024];
+        if (!is_loose(pfs_fd, src_off, dst_path, size)) {
+            __atomic_fetch_add(&total_bytes_copied, size, __ATOMIC_RELAXED);
+            return 0;
+        }
+        snprintf(dir, sizeof(dir), "%.*s", (int)(strrchr(dst_path, '/') - dst_path), dst_path);
+        mkdirs(dir);
+    }
     errno = 0;
     int out_fd = open(dst_path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (out_fd < 0) {
@@ -177,7 +204,7 @@ static void parse_dir(int pfs_fd, const struct pfs_header_t *hdr,
                     copy_chunk(pfs_fd, off, full_path, inodes[ent.ino].size, progress);
                 }
             } else if (ent.type == 3) {
-                if (!dry_run) mkdir(full_path, 0777);
+                if (!dry_run && !unpfs_loose) mkdir(full_path, 0777);
                 parse_dir(pfs_fd, hdr, inodes, ent.ino, level + 1,
                           full_path, dry_run, progress, total_size);
             }
@@ -239,6 +266,7 @@ int unpfs(const char *pfs_path, const char *out_dir, pfs_progress_cb progress)
 
     /* === CREATE ROOT DIR === */
     mkdir(out_dir, 0777);
+    g_root = strlen(out_dir);
 
     /* === REAL EXTRACTION WITH PROGRESS === */
     parse_dir(pfs_fd, hdr, inodes, (uint32_t)hdr->superroot_ino,

@@ -510,7 +510,10 @@ int dump_info_set_int(const char *dest, const char *folder, const char *key, int
 int dump_remove_tree(const char *path)
 {
     const char *name = path ? strrchr(path, '/') : NULL;
-    if (!name || !is_dump_folder_name(name + 1)) return -1;
+    if (!name) return -1;
+    /* "fpkg-CUSA01234": what a package is made in (fpkg.h) */
+    const int work = !strncmp(name + 1, "fpkg-", 5) && strlen(name + 6) == 9 && is_dump_folder_name(name + 6);
+    if (!work && !is_dump_folder_name(name + 1)) return -1;
     return remove_tree(path);
 }
 
