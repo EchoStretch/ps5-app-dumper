@@ -29,6 +29,7 @@
 #include "app_launch.h"
 #include "routes.h"
 #include "ps4_dumper.h"
+#include "ps4_parts.h"
 #include "ps5_dumper.h"
 #include "shadowmount.h"
 #include "utils.h"
@@ -313,6 +314,14 @@ static int fake_dump(const char *dir, const char *dest)
     return 0;
 }
 
+/* HARNESS_PARTS=partial: files of the PS4 game are not here and are left out;
+   =unknown: it cannot be told which files that are */
+static int parts(const char *what) { const char *e = getenv("HARNESS_PARTS"); return e && !strcmp(e, what); }
+int ps4_parts_load(const char *app, const char *patch, int split) { (void)app; (void)patch; (void)split; return parts("unknown") ? -1 : 0; }
+int ps4_parts_incomplete(void) { return parts("partial") || parts("unknown"); }
+int ps4_parts_left_out(void) { return parts("partial") ? 3 : 0; }
+uint64_t ps4_parts_bytes(void) { return parts("partial") ? 500u << 20 : 0; }
+
 int dump_ps4_cusa_app(const char *s, const char *dir, const char *patch, const char *dest,
                       int a, int b, int c)
 { (void)s; (void)patch; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
@@ -328,12 +337,18 @@ int dump_dlc_folder(const char *s, const char *name, const char *title_id, const
 }
 
 /* decryption by the GPU is the console's own business; HARNESS_GPUDEC=1 plays
-   its steps, for the page; HARNESS_GPUDEC_PARTIAL=1 leaves one file encrypted */
+   its steps, for the page; HARNESS_GPUDEC_PARTIAL=1 leaves one file encrypted;
+   HARNESS_RESUME=<n> is what a look for encrypted files finds, -1: it fails */
 int gpudec_available(void) { return getenv("HARNESS_GPUDEC") != NULL; }
 int gpudec_partial(void) { return getenv("HARNESS_GPUDEC_PARTIAL") != NULL; }
 int gpudec_used(void) { return 0; }
 int gpudec_resume(const char *a, const char *d, const char *b, const char *p, gpudec_step_t step, char *e, size_t n)
-{ (void)a; (void)d; (void)b; (void)p; (void)step; (void)e; (void)n; return 1; }
+{
+    (void)a; (void)d; (void)b; (void)p; (void)step;
+    const char *found = getenv("HARNESS_RESUME");
+    if (found && atoi(found) < 0) snprintf(e, n, "the game is another version than the dump");
+    return found ? atoi(found) : 1;
+}
 int gpudec_run(const char *a, const char *d, const char *b, const char *p, int f, gpudec_step_t step, gpudec_result_t *r, char *e, size_t n)
 {
     (void)a; (void)d; (void)b; (void)p; (void)f; (void)e; (void)n;

@@ -90,7 +90,8 @@ static inline int gpudec_cut_off(uint64_t shoff, uint16_t shnum, uint16_t shents
    files; total 0 where that cannot be said. */
 typedef void (*gpudec_step_t)(const char *what, int done, int total);
 
-/* For a dump that was copied whole but not decrypted whole. Finds what is
+/* For a dump that was copied whole but not decrypted whole, and for a new one of
+   a game with files that are not on the console. Finds what is
    encrypted still or does not match the SHA-256 in the game's own file (or, where
    that cannot match, has other headers than it), and has
    the next gpudec_run() do only that. Returns how many files that are, 0 when

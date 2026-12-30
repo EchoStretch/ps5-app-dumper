@@ -25,7 +25,9 @@ along with this program; see the file COPYING. If not, see
 #include <pthread.h>
 
 #include "ps4_dumper.h"
+#include "ps4_parts.h"
 #include "ps4_pkg.h"
+#include "ps5_dumper.h"
 #include "utils.h"
 
 extern int decrypt_all(const char *src_game, const char *dst_game,
@@ -96,7 +98,7 @@ static void copy_meta_file(const char *tmpl, const char *title_id,
 /*  Extract PFS image with progress                                  */
 /* ----------------------------------------------------------------- */
 static int extract_pfs_image(const char *pfs_path, const char *dst_dir,
-                             const char *type, const char *logpath)
+                             const char *type, const pfs_holes_t *holes, const char *logpath)
 {
     if (!file_exists(pfs_path)) {
         write_log(logpath, "Info: No %s pfs_image.dat found: %s", type, pfs_path);
@@ -122,7 +124,7 @@ static int extract_pfs_image(const char *pfs_path, const char *dst_dir,
         progress_thread = 0;
     }
 
-    if (unpfs(pfs_path, dst_dir, pfs_progress) != 0) {
+    if (unpfs_partial(pfs_path, dst_dir, pfs_progress, holes) != 0) {
         write_log(logpath, "ERROR: unpfs failed for %s: %s", type, pfs_path);
         progress_thread_run = 0;
         if (progress_thread) pthread_join(progress_thread, NULL);
@@ -263,7 +265,7 @@ int dump_ps4_cusa_app_real(
         snprintf(pfs_path, sizeof(pfs_path), "%s/%s-app0-nest/pfs_image.dat", sandbox_root, title_id);
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found app PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
-            extract_pfs_image(pfs_path, dst_app, "app", logpath);
+            extract_pfs_image(pfs_path, dst_app, "app", ps4_parts_holes(0), logpath);
             if (copy_stalled) return -1;
         } else {
             write_log(logpath, "No app PFS found: %s", pfs_path);
@@ -307,7 +309,7 @@ int dump_ps4_cusa_app_real(
         snprintf(pfs_path, sizeof(pfs_path), "%s/%s-patch0-nest/pfs_image.dat", sandbox_root, title_id);
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found patch PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
-            extract_pfs_image(pfs_path, dst_pat, "patch", logpath);
+            extract_pfs_image(pfs_path, dst_pat, "patch", ps4_parts_holes(1), logpath);
             if (copy_stalled) { spelling_end(); return -1; }
         } else {
             write_log(logpath, "No patch PFS found: %s", pfs_path);
@@ -406,6 +408,16 @@ int dump_ps4_cusa_app(
         return -1;
     }
     g_split_mode = old_split & have;    /* 0, all in one folder, stays 0 */
+
+    if (ps4_parts_load(app_folder, patch_folder, g_split_mode) != 0) {
+        write_log(g_log_path, "Parts of %s were never installed, and it cannot be told which files those are", app_folder);
+        if (gpudec_available()) {
+            g_split_mode = old_split;
+            return DUMP_PARTS_UNKNOWN;
+        }
+    }
+    if (ps4_parts_left_out())
+        write_log(g_log_path, "%d files are of chunks this console never installed, they are left out", ps4_parts_left_out());
 
     int ret = dump_ps4_cusa_app_real(title_id, app_folder, patch_folder, usb_path,
                                      do_decrypt, do_elf2fself, do_backport);
