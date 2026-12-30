@@ -406,6 +406,7 @@ static int find_roots(void) {
         closedir(d);
     }
     if (!root_count) return -1;
+    snprintf(game_id, sizeof(game_id), "%.9s", roots[0]);
     if (roots[0][0] == 'C') {
         char p[128];
         struct stat st;
@@ -452,11 +453,12 @@ int main(void) {
         if (!root_count) TELL("NOTE no game's files are mounted in " SANDBOX);
         proc_names[0] = 0;
         game_process_names(1);
-        TELL("NOTE Running processes (not Sce*): %s", proc_names);
+        TELL("NOTE Running processes (not Sce*, or with a title id): %s", proc_names);
         TELL("STOP no game is running");
         return 1;
     }
 
+    TELL("NOTE game process: %s", game_seen);
     TELL("STEP A executables of %s", roots[0]);
     if (!listed_files())
         for (int i = 0; i < root_count; i++) find_files(roots[i], 0);
