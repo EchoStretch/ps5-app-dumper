@@ -156,9 +156,21 @@ _Static_assert(offsetof(struct kinfo_proc, ki_comm) == 447, "kinfo_proc is laid 
    what a game runs: eboot.bin, or default.elf for a game whose eboot.bin only
    starts that one. game_seen says which way it was found.
    With say set, proc_names collects the others, name and title id, for when
-   none is. */
+   none is.
+   With only set, one of that name does not count when the system says it is
+   another title's: its dialogs (NPXS40093) are an eboot.bin too. That is for
+   finding the game. Whether it is gone, and none was started since, is asked
+   without: there every game counts. */
 static char game_id[10], game_seen[96], proc_names[600];
-static int game_process_names(int say) {
+
+/* "CUSA01234": anything else is no title id, but the struct laid out otherwise */
+static int is_title_id(const char *s) {
+    for (int i = 0; i < 9; i++)
+        if (i < 4 ? s[i] < 'A' || s[i] > 'Z' : s[i] < '0' || s[i] > '9') return 0;
+    return !s[9];
+}
+
+static int game_process_names(int say, int only) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}, found = 0;
     size_t n = 0;
     uint8_t *buf;
@@ -173,8 +185,10 @@ static int game_process_names(int say) {
         memset(&ai, 0, sizeof(ai));
         if (sceKernelGetAppInfo(k->ki_pid, &ai)) ai.title_id[0] = 0;
         ai.title_id[9] = 0;
+        if (!is_title_id(ai.title_id)) ai.title_id[0] = 0;
         const int by_id = game_id[0] && !strcmp(ai.title_id, game_id);
-        const int by_name = !strcmp(name, "eboot.bin") || !strcmp(name, "default.elf");
+        const int by_name = (!strcmp(name, "eboot.bin") || !strcmp(name, "default.elf")) &&
+                            !(only && game_id[0] && ai.title_id[0]);
         if ((by_id || by_name) && !found)
             snprintf(game_seen, sizeof(game_seen), "%.19s, pid %d, title id %s, %s", name, (int)k->ki_pid,
                      ai.title_id[0] ? ai.title_id : "unknown", by_id ? "found by title id" : "found by name");
@@ -188,7 +202,7 @@ static int game_process_names(int say) {
     return found;
 }
 
-static int game_process(void) { return game_process_names(0); }
+static int game_process(void) { return game_process_names(0, 0); }
 
 #define COPY_PATH "/data/selfprobe-right.sprx"
 
