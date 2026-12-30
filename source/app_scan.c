@@ -27,6 +27,7 @@ along with this program; see the file COPYING. If not, see
 #include <time.h>
 
 #include "app_scan.h"
+#include "dlc_mount.h"
 #include "utils.h"
 #include "ps4_pkg.h"
 
@@ -310,20 +311,6 @@ static void app_find_patch(app_entry_t *app)
         strncpy(app->patch_dir, patch, sizeof(app->patch_dir) - 1);
 }
 
-/* A running title's DLC are mounted next to it under pfsmnt, one folder per
-   content id: <region>-<TITLEID>_00-<LABEL>-ac, with a -nest twin that is
-   the same package seen another way. Seen on FW 12.00 and 10.60 (Horizon
-   Forbidden West, Burning Shores). Two places tell: the directory listing,
-   and the mount table - a console that shows the mounts but not the
-   listing (a report from FW 10.60 read that way) still has the table. */
-static int dlc_name_fits(const char *name, const char *mark)
-{
-    size_t len = strlen(name);
-    if (len < 20 || len >= 96) return 0;
-    if (!strstr(name, mark)) return 0;
-    return strcmp(name + len - 3, "-ac") == 0;
-}
-
 static void dlc_add(app_entry_t *app, const char *name)
 {
     for (int i = 0; i < app->dlc_count; i++)
@@ -332,6 +319,10 @@ static void dlc_add(app_entry_t *app, const char *name)
     snprintf(app->dlc[app->dlc_count++], sizeof(app->dlc[0]), "%s", name);
 }
 
+/* Two places tell a running title's DLC (see dlc_mount.h): the directory
+   listing of pfsmnt, and the mount table - a console that shows the mounts
+   but not the listing (a report from FW 10.60 read that way) still has the
+   table, and only the table tells the DLC that carry another title id. */
 static void app_find_dlc(app_entry_t *app)
 {
     app->dlc_count = 0;
@@ -349,21 +340,9 @@ static void app_find_dlc(app_entry_t *app)
 
     struct statfs *mnt;
     int n = getmntinfo(&mnt, MNT_NOWAIT);
-    const size_t plen = strlen(SANDBOX_PATH "/");
-    /* A PS4 game's DLC may carry the title id of another edition of the game
-       in its content id, so the name alone does not tell they belong to it.
-       Where the console mounts them does: into the game's own sandbox, as
-       addcont0, addcont1, ... */
-    char box[48];
-    snprintf(box, sizeof(box), "/mnt/sandbox/%s_", app->title_id);
-    const size_t blen = strlen(box);
     for (int i = 0; i < n; i++) {
-        const char *on = mnt[i].f_mntonname, *from = mnt[i].f_mntfromname;
-        if (!strncmp(on, box, blen) && strstr(on + blen, "/addcont") &&
-            !strncmp(from, SANDBOX_PATH "/", plen) && !strchr(from + plen, '/') && dlc_name_fits(from + plen, "_00-"))
-            dlc_add(app, from + plen);
-        if (strncmp(on, SANDBOX_PATH "/", plen) != 0 || strchr(on + plen, '/')) continue;
-        if (dlc_name_fits(on + plen, mark)) dlc_add(app, on + plen);
+        const char *name = dlc_of_mount(app->title_id, mnt[i].f_mntfromname, mnt[i].f_mntonname);
+        if (name) dlc_add(app, name);
     }
 }
 
