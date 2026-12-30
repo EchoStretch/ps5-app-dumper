@@ -34,6 +34,7 @@ along with this program; see the file COPYING. If not, see
 #include "ps4_dumper.h"
 #include "ps5_dumper.h"
 #include "playgo_skip.h"
+#include "ps4_parts.h"
 #include "selflist.h"
 #include "sums.h"
 #include "utils.h"
@@ -312,6 +313,27 @@ static void worker_resume(job_request_t *req)
                         gpudec_placed(&dec), todo, gpudec_used() ? "\nRestart the PS5 now." : "");
 }
 
+/* The helper opens every executable of the game, also one that never arrived.
+   When there are such files it gets a list of what was copied instead.
+   Returns 0 when all was tried, else -1 with the reason in why. */
+static int decrypt_dump(const job_request_t *req, const char *dump, const char *patch,
+                        gpudec_result_t *dec, char *why, size_t why_size)
+{
+    const int partial = req->app.is_ps4 ? ps4_parts_incomplete() : playgo_skip_count() > 0;
+    const int todo = partial ? gpudec_resume(req->app.dir, dump, req->app.patch_dir, patch, set_step, why, why_size) : 1;
+    memset(dec, 0, sizeof(*dec));
+    if (todo > 0)
+        return gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, req->cfg.enable_elf2fself, set_step, dec, why, why_size);
+    if (todo < 0) dec->encrypted = selflist_count() ? selflist_count() : 1;
+    return todo;
+}
+
+static void finish_parts_unknown(void)
+{
+    finish(JOB_FAILED, "Parts of this game were never installed, usually other languages, and the dumper cannot tell "
+                       "which files those are. Nothing was copied: reading them can hang the PS5");
+}
+
 static void *worker(void *arg)
 {
     job_request_t *req = (job_request_t *)arg;
@@ -364,6 +386,26 @@ static void *worker(void *arg)
         return NULL;
     }
 
+    /* before the old dump goes: there may be nothing to put in its place */
+    const int parts_known = !req->app.is_ps4 || ps4_parts_load(req->app.dir, req->app.patch_dir, req->cfg.split) == 0;
+    if (abort_requested() || (!parts_known && gpudec_available())) {
+        if (abort_requested()) finish(JOB_ABORTED, "Dump stopped, nothing was changed");
+        else finish_parts_unknown();
+        log_use_general();
+        free(req);
+        return NULL;
+    }
+
+    /* The package's writer reads the whole image, and what never arrived can hang it. */
+    if (req->cfg.ps4_fpkg && ps4_parts_incomplete()) {
+        finish(JOB_FAILED, "Only a part of this game is installed, usually without other languages, and a package needs all of it. "
+                           "Install the rest, or choose folders as PS4 output");
+        fpkg_discard(req->out, req->app.title_id);
+        log_use_general();
+        free(req);
+        return NULL;
+    }
+
     if (req->remove_first) {
         set_stage("Removing old dump");
         write_log(g_log_path, "Removing the existing dump of %s in %s", req->app.title_id, req->dest);
@@ -377,7 +419,8 @@ static void *worker(void *arg)
     set_stage("Measuring");
     uint64_t estimate = req->cfg.ps4_fpkg ? fpkg_installed_size(req->app.title_id) : 0;
     if (estimate) estimate += estimate / 50 + (256ull << 20);   /* packed alike, and the executables beside it */
-    else          estimate = app_size(&req->app);
+    else if (req->app.is_ps4 && ps4_parts_incomplete()) estimate = ps4_parts_bytes();
+    if (!estimate) estimate = app_size(&req->app);
 
     uint64_t dlc_bytes = 0;
     for (int i = 0; req->cfg.dump_dlc && i < req->app.dlc_count; i++) {
@@ -494,10 +537,10 @@ static void *worker(void *arg)
         write_log(g_log_path, "Decryption skipped: %d files could not be copied", copy_failed_count);
     else if (gpudec && rc == 0 && !abort_requested()) {
         gpudec_result_t dec;
-        char why[96];
+        char why[160] = "";
         if (req->cfg.enable_backport)
             write_log(g_log_path, "Backport is not done with this decryption method");
-        int bad = gpudec_run(req->app.dir, dump, req->app.patch_dir, patch, req->cfg.enable_elf2fself, set_step, &dec, why, sizeof(why));
+        int bad = decrypt_dump(req, dump, patch, &dec, why, sizeof(why));
         const size_t used = strlen(note);
         snprintf(note + used, sizeof(note) - used, " - %d of %d executables decrypted%s%s%s%s",
                  gpudec_placed(&dec), dec.files, bad ? " (" : "", bad ? why : "", bad ? ")" : "",
@@ -526,8 +569,9 @@ static void *worker(void *arg)
             write_log(g_log_path, "Checksums: no complete list for the DLC");
     }
     sums_reset(0);
-    if (playgo_skip_count())
-        snprintf(note + strlen(note), sizeof(note) - strlen(note), " - left out %d files this console never installed", playgo_skip_count());
+    const int left_out = req->app.is_ps4 ? ps4_parts_left_out() : playgo_skip_count();
+    if (left_out)
+        snprintf(note + strlen(note), sizeof(note) - strlen(note), " - left out %d files this console never installed", left_out);
     playgo_skip_reset();
 
     if (copy_stalled) {
@@ -544,10 +588,9 @@ static void *worker(void *arg)
                                "stay free, but only %.1f GB are left", needs, (int)(INTERNAL_RESERVE >> 30), avail / 1073741824.0);
         else
             finish(JOB_FAILED, "Not enough space: the dump needs %.1f GB, the drive has %.1f GB free", needs, avail / 1073741824.0);
-    } else if (rc == DUMP_PARTS_UNKNOWN) {
+    } else if (rc == DUMP_PARTS_UNKNOWN && !abort_requested()) {
         info.state = "failed";
-        finish(JOB_FAILED, "Parts of this game were never installed, usually other languages, and the dumper cannot tell "
-                           "which files those are. Nothing was copied: reading them can hang the PS5");
+        finish_parts_unknown();
     } else if (abort_requested()) {
         info.state = "aborted";
         finish(JOB_ABORTED, "Dump stopped, %s is incomplete", req->dest);
@@ -644,9 +687,6 @@ static int job_start_ex(const char *app_dir, const char *mount,
                                            "incomplete, wait until it is done", id, installed);
                 FAIL(why);
             }
-            /* a PS4 package does not say which files are not here */
-            if (gpudec_available() && !strncmp(id, "CUSA", 4))
-                FAIL("only part of this game is installed, and reading the rest can hang the PS5 - install all of it first");
             playgo_status_t pg;
             if (title_playgo_status(id, &pg) == 0 && pg.wanted < pg.chunks)
                 write_log(g_log_path, "%s: %d %% here, the install is over; this console wants %d of %d chunks, "

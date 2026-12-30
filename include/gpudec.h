@@ -94,7 +94,8 @@ typedef void (*gpudec_step_t)(const char *what, int done, int total);
    -1 and why when it could not be started. */
 int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t err_size);
 
-/* For a dump that was copied whole but not decrypted whole. Finds what is
+/* For a dump that was copied whole but not decrypted whole, and for a new one of
+   a game with files that are not on the console. Finds what is
    encrypted still or does not match the SHA-256 in the game's own file (or, where
    that cannot match, has other headers than it), and has
    the next gpudec_run() do only that. Returns how many files that are, 0 when
