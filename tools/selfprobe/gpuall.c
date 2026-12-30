@@ -448,7 +448,14 @@ int main(void) {
     signal(SIGALRM, stalled);
     SAY("START GPU ALL fw %08x", kernel_get_fw_version());
     if (!gpudec_firmware(kernel_get_fw_version() >> 16)) { TELL("STOP not for this firmware"); return 1; }
-    if (find_roots() || game_process() != 1) { TELL("STOP no game is running"); return 1; }
+    if (find_roots() || game_process() != 1) {
+        if (!root_count) TELL("NOTE no game's files are mounted in " SANDBOX);
+        proc_names[0] = 0;
+        game_process_names(1);
+        TELL("NOTE Running processes (not Sce*): %s", proc_names);
+        TELL("STOP no game is running");
+        return 1;
+    }
 
     TELL("STEP A executables of %s", roots[0]);
     if (!listed_files())

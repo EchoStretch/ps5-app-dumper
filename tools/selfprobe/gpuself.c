@@ -134,7 +134,11 @@ __attribute__((unused)) static uint8_t *load_segment(const char *path, uint32_t 
     return m;
 }
 
-static int game_process(void) {
+/* The game's process is named after what it runs: eboot.bin, or default.elf
+   for a game whose eboot.bin only starts that one.
+   With say set, proc_names collects the names of the others, for when none is. */
+static char proc_names[600];
+static int game_process_names(int say) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}, found = 0;
     size_t n = 0;
     uint8_t *buf;
@@ -143,12 +147,18 @@ static int game_process(void) {
     for (uint8_t *p = buf; p + 460 < buf + n; ) {
         int size = *(int *)(void *)p;
         if (size <= 0) break;
-        found |= !strcmp((char *)p + 447, "eboot.bin");
+        const char *name = (char *)p + 447;
+        found |= !strcmp(name, "eboot.bin") || !strcmp(name, "default.elf");
+        const size_t at = strlen(proc_names);
+        if (say && strncmp(name, "Sce", 3) && at + 24 < sizeof(proc_names))
+            snprintf(proc_names + at, sizeof(proc_names) - at, "%s%.19s", at ? ", " : "", name);
         p += size;
     }
     free(buf);
     return found;
 }
+
+static int game_process(void) { return game_process_names(0); }
 
 #define COPY_PATH "/data/selfprobe-right.sprx"
 
