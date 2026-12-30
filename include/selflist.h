@@ -24,6 +24,7 @@ along with this program; see the file COPYING. If not, see
 
 void        selflist_reset(void);
 void        selflist_note(const char *path, const void *first, size_t size);
+void        selflist_drop(const char *path);     /* it was removed from the dump */
 int         selflist_count(void);
 const char *selflist_at(int i);     /* valid until the next reset */
 int         selflist_lost(void);    /* files that could not be noted */
