@@ -252,7 +252,7 @@ int dump_ps5_ppsa_app(
 
 /* The mounted DLC's sce_sys holds little more than pfs-version.dat; param.json
    and the rest come out of the installed ac.pkg, the icon out of appmeta. */
-static void dump_dlc_metadata(const char *title_id, int label_len, const char *label, const char *dst)
+static void dump_dlc_metadata(const char *title_id, const char *dlc_name, int label_len, const char *label, const char *dst)
 {
     static const char *pkg_paths[] = {
         "/user/addcont/%s/%.*s/ac.pkg",
@@ -265,6 +265,15 @@ static void dump_dlc_metadata(const char *title_id, int label_len, const char *l
     for (int i = 0; pkg_paths[i] && !found; i++) {
         snprintf(pkg, sizeof(pkg), pkg_paths[i], title_id, label_len, label);
         found = file_exists(pkg);
+    }
+    /* A DLC whose content id carries the title id of another edition of the
+       game is installed under that id, not under the game's. */
+    char owner[16] = "";
+    const char *dash = strchr(dlc_name, '-'), *under = dash ? strstr(dash, "_00-") : NULL;
+    if (under && under - dash - 1 == 9) snprintf(owner, sizeof(owner), "%.9s", dash + 1);
+    for (int i = 0; owner[0] && strcmp(owner, title_id) && pkg_paths[i] && !found; i++) {
+        snprintf(pkg, sizeof(pkg), pkg_paths[i], owner, label_len, label);
+        if ((found = file_exists(pkg))) title_id = owner;
     }
     if (!found) {
         write_log(g_log_path, "DLC: no ac.pkg for %s/%.*s", title_id, label_len, label);
@@ -305,7 +314,7 @@ int dump_dlc_folder(const char *sandbox, const char *name, const char *title_id,
     label = label ? label + 4 : name;
     int label_len = (int)strlen(label) - 3;
 
-    dump_dlc_metadata(title_id, label_len, label, dst);
+    dump_dlc_metadata(title_id, name, label_len, label, dst);
     if (abort_requested()) return -1;
     char info[1100];
     snprintf(info, sizeof(info), "%s/%s.dump-info.json", dest, name);
