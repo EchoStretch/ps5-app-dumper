@@ -121,9 +121,9 @@ static void *auto_dump_thread(void *arg)
         problem = "no game is running";
     } else {
         /* the writable drive with the most room, as the web UI picks it; a
-           network share only when there is no drive, and the console's own
-           storage when there is neither */
-        #define RANK(t) ((t).internal ? 0 : strcmp((t).fs, "smb") ? 2 : 1)
+           network share only when there is no drive, then the M.2 drive, and
+           the console's own storage when there is none of them */
+        #define RANK(t) ((t).internal ? 0 : !strcmp((t).mount, "/mnt/ext1") ? 1 : !strcmp((t).fs, "smb") ? 2 : 3)
         int count = target_scan(targets, TARGET_SCAN_MAX), best = -1;
         for (int i = 0; i < count; i++) {
             if (!targets[i].writable) continue;

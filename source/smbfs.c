@@ -99,6 +99,9 @@ int     __real_target_is_known(const char *);
 #ifndef WATCH_SECS
 #define WATCH_SECS    15
 #endif
+#ifndef M2_ROOT
+#define M2_ROOT       "/mnt/ext1"
+#endif
 #define FD_BASE       0x50000000
 #define FD_MAX        128
 #define SMB_PATH_MAX  1024
@@ -1241,9 +1244,37 @@ int __wrap_aio_cancel(int fd, struct aiocb *cb)
 /*  The list of destinations                                           */
 /* ------------------------------------------------------------------ */
 
+/* The M.2 drive. webhb knows the mount point, but leaves out file systems it
+   does not expect a drive to have, so it is looked at here once more. Without
+   a drive the folder is an empty one of the root file system: same device as
+   its parent. */
+static int m2_scan(target_entry_t *t)
+{
+    struct stat st, up;
+    struct statfs sf;
+    if (__real_stat(M2_ROOT, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
+    if (__real_stat(M2_ROOT "/..", &up) != 0 || st.st_dev == up.st_dev) return -1;
+    if (__real_statfs(M2_ROOT, &sf) != 0) return -1;
+
+    uint64_t total = (uint64_t)sf.f_blocks * sf.f_bsize;
+    if (total < 64ull * 1024 * 1024) return -1;
+    memset(t, 0, sizeof(*t));
+    snprintf(t->mount, sizeof(t->mount), "%s", M2_ROOT);
+    t->total_bytes = total;
+    t->free_bytes  = (int64_t)sf.f_bavail > 0 ? (uint64_t)sf.f_bavail * sf.f_bsize : 0;
+    t->writable    = 1;
+#ifdef MNT_RDONLY
+    snprintf(t->fs, sizeof(t->fs), "%s", sf.f_fstypename);
+    if (sf.f_flags & MNT_RDONLY) t->writable = 0;
+#endif
+    return 0;
+}
+
 int __wrap_target_scan(target_entry_t *out, int max)
 {
-    int n = __real_target_scan(out, max);
+    int n = __real_target_scan(out, max), listed = 0;
+    for (int i = 0; i < n; i++) if (!strcmp(out[i].mount, M2_ROOT)) listed = 1;
+    if (!listed && n >= 0 && n < max && m2_scan(&out[n]) == 0) n++;
     pthread_mutex_lock(&g_mtx);
     for (int i = 0; i < SMB_SHARES && n >= 0 && n < max; i++) {
         const share_t *s = &g_share[i];
@@ -1263,7 +1294,11 @@ int __wrap_target_scan(target_entry_t *out, int max)
 int __wrap_target_is_known(const char *mount)
 {
     SPLIT(mount);
-    if (slot < 0) return __real_target_is_known(mount);
+    if (slot < 0) {
+        target_entry_t t;
+        if (mount && !strcmp(mount, M2_ROOT) && m2_scan(&t) == 0) return 0;
+        return __real_target_is_known(mount);
+    }
     char name[16];
     if (slot >= SMB_SHARES) return -1;
     mount_name(slot, name, sizeof(name));

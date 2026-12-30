@@ -1608,6 +1608,10 @@ function clearQueueResult(){
 }
 
 /* ---------------- rendering: drives ---------------- */
+var M2_MOUNT = "/mnt/ext1";
+function driveLabel(mount, internal){
+  return internal ? "Console storage" : mount === M2_MOUNT ? "M.2 Storage" : mount;
+}
 function renderDrives(){
   var box = $("drives");
   $("drivecount").textContent = state.targets.length;
@@ -1633,8 +1637,8 @@ function renderDrives(){
     html += '<button class="drive" type="button" data-mount="' + esc(t.mount) + '" aria-pressed="' + sel + '"' +
       (t.writable ? "" : " disabled title=\"read-only\"") + '>' +
       '<span class="drive-top">' +
-        '<span class="drive-name">' + (t.internal ? "Console storage" : esc(t.mount)) + '</span>' +
-        (t.internal ? '<span class="drive-fs">' + esc(t.mount) + '</span>'
+        '<span class="drive-name">' + esc(driveLabel(t.mount, t.internal)) + '</span>' +
+        (t.internal || t.mount === M2_MOUNT ? '<span class="drive-fs">' + esc(t.mount + (!t.internal && t.fs ? " · " + t.fs : "")) + '</span>'
                     : t.fs ? '<span class="drive-fs">' + esc(t.fs) + '</span>' : "") +
         '<span class="drive-free">' + (t.totalBytes ? bytes(t.freeBytes) + " free" : (t.writable ? "" : "read-only")) + '</span>' +
       '</span>' +
@@ -2295,8 +2299,9 @@ function stopThisDump(){
 function betterTarget(t, best){
   if(!t.writable) return false;
   if(!best) return true;
-  /* a share is set up on purpose, but a drive at hand is faster and safer */
-  var rank = function(x){ return x.internal ? 0 : x.fs === "smb" ? 1 : 2; };
+  /* a share is set up on purpose, but a drive at hand is faster and safer;
+     the M.2 drive holds installed games, so it is only picked before the console */
+  var rank = function(x){ return x.internal ? 0 : x.mount === M2_MOUNT ? 1 : x.fs === "smb" ? 2 : 3; };
   if(rank(t) !== rank(best)) return rank(t) > rank(best);
   return t.freeBytes > best.freeBytes;
 }
@@ -2337,7 +2342,7 @@ function openMovePicker(d){
         (state.shadowMount ? " (it is running: stop it on the Dumps page first to prevent that)." : ".")
       : "",
     drives: state.targets.filter(function(t){ return t.writable; })
-                         .map(function(t){ return { mount: t.mount, label: t.internal ? "Console storage" : t.mount }; }),
+                         .map(function(t){ return { mount: t.mount, label: driveLabel(t.mount, t.internal) }; }),
     /* start where dumps on that destination usually go */
     startPath: function(mount){
       if(mount === d.mount) return d.dir || "";
@@ -2478,7 +2483,7 @@ function renderDumps(){
   order.forEach(function(mount){
     var list = groups[mount];
     list.sort(function(a, b){ return a.title < b.title ? -1 : a.title > b.title ? 1 : a.folder < b.folder ? -1 : 1; });
-    html += '<section class="card"><div class="head"><h2>' + (list[0].internal ? "Console storage" : esc(mount)) +
+    html += '<section class="card"><div class="head"><h2>' + esc(driveLabel(mount, list[0].internal)) +
             '</h2><span class="num">' + list.length + '</span></div><div class="body">' + (cards ? '<div class="dumpgrid">' : "");
     list.forEach(function(d){
       var at = state.dumps.indexOf(d);
