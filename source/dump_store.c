@@ -24,6 +24,7 @@ along with this program; see the file COPYING. If not, see
 
 #include "dump_store.h"
 #include "gpudec.h"
+#include "utils.h"
 #include "version.h"
 
 /* ------------------------------------------------------------------ */
@@ -226,6 +227,17 @@ void dump_info_write(const char *dest, int is_ps4, int split, const dump_info_t 
             continue;
         }
 
+        /* A PS4 dump is copied in two goes, game and update, and the copy
+           counter starts over in between: it only has the update's bytes. The
+           folder itself knows, also when the update went over the game's files.
+           A dump that broke off is not measured, 0 is "size not known". */
+        uint64_t bytes = info->bytes;
+        if (is_ps4) {
+            size_t n = 0;
+            if (!strcmp(info->state, "done") || !strcmp(info->state, "incomplete")) size_walker(dir, &n);
+            bytes = n;
+        }
+
         FILE *f = fopen(path, "w");
         if (!f) continue;
 
@@ -246,7 +258,7 @@ void dump_info_write(const char *dest, int is_ps4, int split, const dump_info_t 
             "}\n",
             info->title_id, title, folders[i], info->state,
             (long long)info->started, (long long)info->finished,
-            (unsigned long long)info->bytes, info->left_out,
+            (unsigned long long)bytes, info->left_out,
             info->cfg->enable_decrypter, info->cfg->enable_elf2fself, info->cfg->enable_backport,
             info->cfg->ps4_backport_level, info->cfg->ps5_backport_level, info->cfg->split);
 

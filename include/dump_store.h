@@ -58,7 +58,7 @@ typedef struct {
     const char            *title;
     const char            *state;     /* "running" | "done" | "failed" | "aborted" */
     const dumper_config_t *cfg;
-    uint64_t               bytes;
+    uint64_t               bytes;      /* what was copied; a PS4 folder is measured instead */
     time_t                 started;
     time_t                 finished;
     int                    left_out;  /* 1: all it lacks is what gpudec_partial() is about */
