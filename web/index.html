@@ -830,6 +830,8 @@ function mountTag(from){
 function installing(t){ return !!t.installing; }
 /* below 100 with the install over: chunks the console never fetched */
 function partial(t){ return !t.installing && typeof t.installed === "number" && t.installed >= 0 && t.installed < 100; }
+/* DLC become packages: then those that are not mounted may get one too */
+function dlcPacks(titleId){ return !!(state.config && (isPs4Id(titleId) ? state.config.ps4Fpkg : state.config.ps5Fpkg)); }
 function dlcTag(a){
   var n = a.dlc ? a.dlc.length : 0;
   var known = libraryEntry(a.titleId);
@@ -838,7 +840,7 @@ function dlcTag(a){
   var on = !state.config || state.config.dumpDlc !== 0;
   return '<span class="tag pkg"' + (on ? "" : ' style="opacity:.5;text-decoration:line-through"') + ' title="' + esc(a.dlc.join(", ")) +
          (on ? ' - dumped along, each as a folder of its own' : ' - not dumped: DLC are switched off under Settings') +
-         (more > 0 ? ". " + more + " more installed unlock what is in the game already - they are not mounted and stay on this console" : "") +
+         (more > 0 ? ". " + more + " more installed are not mounted: they only unlock what is in the game already, or belong to another part of the game" : "") +
          (a.dlcOver ? ". There are even more, which are LEFT OUT" : "") + '">+' + n + (a.dlcOver ? " DLC, not all" : " DLC") + '</span>';
 }
 /* The DLC installed for a title, mounted or not. Most only unlock what the
@@ -849,8 +851,7 @@ function addcontTag(t){
   if(!ac.length) return "";
   var list = ac.map(function(x){ return x.label + " (" + bytes(x.bytes) + ")"; }).join(", ");
   return '<span class="tag pkg" title="' + esc(ac.length + " DLC installed: " + list + ". Those with content of their own are mounted " +
-         "while the game runs and dumped with it. The others unlock what is in the game already; they stay installed on this console " +
-         "and keep working for a dump started here.") + '">' + ac.length + ' DLC</span>';
+         "while the game uses them and dumped with it. The others only unlock what is in the game already.") + '">' + ac.length + ' DLC</span>';
 }
 /* What the Dumps library has of a title: a finished dump somewhere, or only an
    unfinished one. A DLC folder is the DLC's, not the game's. */
@@ -929,7 +930,7 @@ function renderApps(){
           ' DLC mounted with this game, next to its dump - the game itself is not copied again" style="margin-right:6px">Dump DLC</button>'
           /* DLC installed, none mounted: say why there is nothing to dump instead of hiding the button */
           : known && known.addcont && known.addcont.length ? '<button class="mini" type="button" data-nodlc="' + known.addcont.length +
-          '" style="margin-right:6px;opacity:.5">Dump DLC</button>' : "") +
+          '" data-dir="' + esc(a.dir) + '" style="margin-right:6px' + (dlcPacks(a.titleId) ? "" : ";opacity:.5") + '">Dump DLC</button>' : "") +
         (known && state.canLaunch ? '<button class="mini" type="button" data-queue="' + esc(a.titleId) + '"></button>' : "") +
       '</div>' + (state.dlcPick === a.dir ? dlcPickPanel(a, known) : "") + '</div>';
   });
@@ -969,9 +970,11 @@ function renderApps(){
   Array.prototype.forEach.call(box.querySelectorAll("[data-nodlc]"), function(el){
     el.addEventListener("click", function(e){
       e.stopPropagation();
-      var n = Number(el.getAttribute("data-nodlc"));
-      toast("None of the " + n + " DLC is mounted: they only unlock what is in the game already, so there is nothing to dump. " +
-            "They stay installed and keep working for a dump started on this console. A DLC with content of its own is mounted while the game runs.", "bad");
+      var n = Number(el.getAttribute("data-nodlc")), dir = el.getAttribute("data-dir");
+      /* packages are made of those without files too, and the log names the others */
+      if(dlcPacks(dir.slice(0, 9))){ startDlcDump(el, dir, null); return; }
+      toast("None of the " + n + " DLC is mounted. Most only unlock what is in the game already and never are, so there is nothing to dump: they keep " +
+            "working for a dump started on this console. One with files is mounted when the game uses it - open that part of the game, then try again.", "bad");
     });
   });
   Array.prototype.forEach.call(box.querySelectorAll(".dlc-pick"), function(p){

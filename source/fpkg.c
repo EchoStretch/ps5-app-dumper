@@ -25,6 +25,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "dlc_installed.h"
 #include "app_scan.h"
 #include "fpkg.h"
 #include "ps5_dumper.h"
@@ -421,9 +422,14 @@ int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *
     char made[1000] = "";
     if (!file_exists(ENTITLEMENTS)) { snprintf(err, err_size, "the console has no list of them"); return -1; }
     mkdirs(dlc);
-    const char *args[] = { "owned", dlc, ENTITLEMENTS, title_id };
+    const char *args[4 + DLC_MAX] = { "owned", dlc, ENTITLEMENTS, title_id };
+    dlc_installed_t *have = calloc(DLC_MAX, sizeof(*have));
+    const int n = have ? dlc_installed(title_id, have, DLC_MAX) : 0;
+    for (int i = 0; i < n; i++) args[4 + i] = have[i].label;
     owned_count = 0;
-    if (run(args, 4, step, made, sizeof(made), err, err_size) != 0) return -1;
+    const int rc = run(args, 4 + n, step, made, sizeof(made), err, err_size);
+    free(have);
+    if (rc != 0) return -1;
     return (int)owned_count;
 }
 
@@ -439,14 +445,23 @@ int fpkg_dlc_there(const char *dlc, const char *name)
     return file_exists(p);
 }
 
-int fpkg_dlc(const char *dest, const char *title_id, const char *name, const char *dlc,
-             gpudec_step_t step, char *err, size_t err_size)
+static int pack_dlc(const char *dest, const char *title_id, const char *name, const char *dlc, int empty,
+                    gpudec_step_t step, char *err, size_t err_size)
 {
-    char work[512], loose[700], part[700], mount[400];
+    char work[512], loose[700], part[700], mount[700], note[760] = "";
     fpkg_work_dir(dest, title_id, work, sizeof(work));
     snprintf(loose, sizeof(loose), "%s/%s", work, name);
     snprintf(part, sizeof(part), "%s/dlc.part", work);
-    snprintf(mount, sizeof(mount), SANDBOX_PATH "/%s", name);
+    if (empty) snprintf(mount, sizeof(mount), "%s/dlc-empty", work);
+    else       snprintf(mount, sizeof(mount), SANDBOX_PATH "/%s", name);
+    if (empty) {
+        mkdirs(mount);
+        snprintf(note, sizeof(note), "%s/unlock.txt", mount);
+        if (!is_ps5(title_id)) {        /* a PS4 package has to have a file */
+            FILE *f = fopen(note, "w");
+            if (f) { fputs("This DLC holds no files, it unlocks what the game has.\n", f); fclose(f); }
+        }
+    }
     mkdirs(loose);
     mkdirs(dlc);
     dump_dlc_metadata(title_id, name, loose);
@@ -454,8 +469,24 @@ int fpkg_dlc(const char *dest, const char *title_id, const char *name, const cha
     const int rc = run(args, 5, step, NULL, 0, err, err_size);
     unlink(part);
     dump_remove_tree(loose);
+    if (empty) {
+        unlink(note);
+        rmdir(mount);
+    }
     rmdir(work);        /* stays when a game's package is in it */
     return rc;
+}
+
+int fpkg_dlc(const char *dest, const char *title_id, const char *name, const char *dlc,
+             gpudec_step_t step, char *err, size_t err_size)
+{
+    return pack_dlc(dest, title_id, name, dlc, 0, step, err, err_size);
+}
+
+int fpkg_dlc_empty(const char *dest, const char *title_id, const char *name, const char *dlc,
+                   gpudec_step_t step, char *err, size_t err_size)
+{
+    return pack_dlc(dest, title_id, name, dlc, 1, step, err, err_size);
 }
 
 int fpkg_discard(const char *dest, const char *title_id)

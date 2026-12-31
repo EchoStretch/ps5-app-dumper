@@ -85,8 +85,14 @@ int fpkg_dlc_there(const char *dlc, const char *name);
 int fpkg_dlc(const char *dest, const char *title_id, const char *name, const char *dlc,
              gpudec_step_t step, char *err, size_t err_size);
 
+/* The same for an installed one without files, which is never mounted: made of
+   what its own package tells in the clear. */
+int fpkg_dlc_empty(const char *dest, const char *title_id, const char *name, const char *dlc,
+                   gpudec_step_t step, char *err, size_t err_size);
+
 /* Makes the packages of the DLC that hold no files and only unlock what the
-   game has: those the console's account owns. Returns how many, -1 and why. */
+   game has: those the console's account owns. Returns how many, -1 and why.
+   Those with files that are not installed are named in the log. */
 int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *err, size_t err_size);
 
 /* Removes the working folder and nothing else. 0 when it is gone. */

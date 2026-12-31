@@ -334,7 +334,16 @@ int dump_ps4_cusa_app(const char *s, const char *dir, const char *patch, const c
                       int a, int b, int c)
 { (void)s; (void)patch; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 
-void dump_dlc_metadata(const char *title_id, const char *dlc_name, const char *dst) { (void)title_id; (void)dlc_name; (void)dst; }
+/* HARNESS_META=<folder>: what the packages of the DLC would give, a <label>/sce_sys each */
+void dump_dlc_metadata(const char *title_id, const char *dlc_name, const char *dst)
+{
+    const char *from = getenv("HARNESS_META"), *label = strstr(dlc_name, "_00-");
+    char cmd[1600];
+    (void)title_id;
+    if (!from || !label) return;
+    snprintf(cmd, sizeof(cmd), "cp -r '%s/%.16s/sce_sys' '%s/'", from, label + 4, dst);
+    if (system(cmd)) fprintf(stderr, "no metadata: %s\n", cmd);
+}
 int dump_dlc_folder(const char *s, const char *name, const char *title_id, const char *dest)
 {
     (void)s; char p[512];
