@@ -760,6 +760,19 @@ void copy_dir_recursive_tracked(const char *src, const char *dst)
     if (pool) small_finish(pool);
 }
 
+copy_loose_t *copy_loose = NULL;
+
+static int loose_file(const char *path)
+{
+    unsigned char h[4] = {0};
+    if (strstr(path, "/sce_sys/")) return 1;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 1;       /* the copy says what is wrong with it */
+    const ssize_t n = read(fd, h, sizeof(h));
+    close(fd);
+    return n < 0 || is_self_magic(h, (size_t)n);
+}
+
 static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
 {
     DIR *d = opendir(src);
@@ -793,6 +806,8 @@ static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
         snprintf(dst_path, sizeof(dst_path), "%s/%s", dst, dp->d_name);
         if (playgo_skip(src_path)) {
             write_log(g_log_path, "Not installed on this console, left out: %s", src_path);
+            if (copy_loose && copy_loose->skipped)
+                fprintf(copy_loose->skipped, "%s\n", src_path + strlen(copy_loose->root) + 1);
             sums_skip(dst_path);
             continue;
         }
@@ -801,6 +816,8 @@ static void copy_tree(const char *src, const char *dst, small_pool_t *pool)
         {
             if (S_ISDIR(st.st_mode))
                 copy_tree(src_path, dst_path, pool);
+            else if (copy_loose && S_ISREG(st.st_mode) && !loose_file(src_path))
+                continue;
             else if (S_ISREG(st.st_mode) && pool && st.st_size < SMALL_FILE)
                 small_add(pool, src_path, dst_path, &st);
             else if (S_ISREG(st.st_mode))

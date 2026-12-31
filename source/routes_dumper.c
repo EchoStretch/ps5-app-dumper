@@ -228,9 +228,11 @@ static void handle_devices(whb_req_t *req)
             sb_json_str(&sb, cut[k].state);
             char folders[DUMP_FOLDERS_MAX][64];
             char work[512];
+            dumper_config_t own = cfg_now;
+            fpkg_settings(&own, strncmp(cut[k].title_id, "CUSA", 4) == 0);
             fpkg_work_dir(dest, cut[k].title_id, work, sizeof(work));
             sb_printf(&sb, ",\"resumable\":%s}", gpudec_available() && cfg_now.enable_decrypter &&
-                      (k >= folders_end ? cfg_now.ps4_fpkg && fpkg_begun(work) : !(cfg_now.ps4_fpkg && !strncmp(cut[k].title_id, "CUSA", 4)) &&
+                      (k >= folders_end ? own.fpkg && fpkg_begun(work) : !own.fpkg &&
                       dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders))
                       ? "true" : "false");
         }

@@ -38,6 +38,28 @@ extern int isfpkg_ps4(const char *pkgfn);
 extern int unpkg_ps4(const char *pkgfn, const char *tidpath);
 
 
+/* What the package keeps encrypted of sce_sys (nptitle.dat, npbind.dat) is here
+   as it should be, so this goes over what came out of the package. */
+void ps5_copy_appmeta(const char *title_id, const char *dst_game, const char *logpath)
+{
+    static const char *const from[] = { "/user/appmeta/%s", "/system_data/priv/appmeta/%s" };
+    copy_loose_t *const loose = copy_loose;
+    char src[512], dst[1100];
+    snprintf(dst, sizeof(dst), "%s/sce_sys", dst_game);
+    mkdirs(dst);
+    copy_loose = NULL;      /* that would leave these out, they are not in a sce_sys */
+    for (int i = 0; i < 2; i++) {
+        snprintf(src, sizeof(src), from[i], title_id);
+        if (dir_exists(src)) {
+            write_log(logpath, "Copying appmeta (flat): %s -> %s", src, dst);
+            copy_dir_recursive_tracked(src, dst);
+        } else {
+            write_log(logpath, "Appmeta not found: %s", src);
+        }
+    }
+    copy_loose = loose;
+}
+
 /* --------------------------------------------------------------------- */
 /*  dump_ps5_ppsa_app() – main entry point                               */
 /* --------------------------------------------------------------------- */
@@ -100,7 +122,7 @@ int dump_ps5_ppsa_app(
         write_log(logpath, "%d files are of chunks this console never installed, they are left out", left_out);
     else if (left_out < 0) {
         write_log(g_log_path, "Parts of %s were never installed, and it cannot be told which files those are", ppsa_short);
-        if (gpudec_available()) return DUMP_PARTS_UNKNOWN;
+        if (gpudec_available() || copy_loose) return DUMP_PARTS_UNKNOWN;
     }
 
     /* ------------------- 2. RESET PROGRESS GLOBALS ------------------- */
@@ -122,13 +144,14 @@ int dump_ps5_ppsa_app(
     folder_files = files > skipped ? files - skipped : 0;
     write_log(logpath, "%zu files, %.1f GB", folder_files, folder_size_current / 1073741824.0);
     if (folder_size_current > playgo_skip_bytes()) folder_size_current -= playgo_skip_bytes();
-    if (dump_room && folder_size_current > dump_room) return DUMP_NO_ROOM;
+    if (dump_room && !copy_loose && folder_size_current > dump_room) return DUMP_NO_ROOM;
     if (folder_size_current == 0) {
         write_log(logpath, "Warning: No files found in %s", src_game);
         return -1;
     }
 
     /* ------------------- 4. START PROGRESS THREAD ------------------- */
+    if (copy_loose) folder_size_current = 0;        /* a part of it that nobody measured */
     copy_start_time = time(NULL);
     strncpy(current_copied, app_folder, sizeof(current_copied) - 1);
     current_copied[sizeof(current_copied) - 1] = '\0';
@@ -151,29 +174,10 @@ int dump_ps5_ppsa_app(
     }
 
     write_log(logpath, "Main app copy complete.");
-    printf_notification("Main app copy complete.");
+    if (!copy_loose) printf_notification("Main app copy complete.");
 
     /* ------------------- 7. COPY APPMETA (user & system) ------------------- */
-    char src_user_meta[512], src_sys_meta[512], dst_flat[512];
-    snprintf(src_user_meta, sizeof(src_user_meta), "/user/appmeta/%s", ppsa_short);
-    snprintf(src_sys_meta, sizeof(src_sys_meta), "/system_data/priv/appmeta/%s", ppsa_short);
-    snprintf(dst_flat,      sizeof(dst_flat),      "%s/sce_sys", dst_game);
-
-    mkdirs(dst_flat);  // Ensure sce_sys exists
-
-    if (dir_exists(src_user_meta)) {
-        write_log(logpath, "Copying user appmeta (flat): %s -> %s", src_user_meta, dst_flat);
-        copy_dir_recursive_tracked(src_user_meta, dst_flat);
-    } else {
-        write_log(logpath, "User appmeta not found: %s", src_user_meta);
-    }
-
-    if (dir_exists(src_sys_meta)) {
-        write_log(logpath, "Copying system appmeta (flat): %s -> %s", src_sys_meta, dst_flat);
-        copy_dir_recursive_tracked(src_sys_meta, dst_flat);
-    } else {
-        write_log(logpath, "System appmeta not found: %s", src_sys_meta);
-    }
+    ps5_copy_appmeta(ppsa_short, dst_game, logpath);
 
     /* ------------------- 8. ENSURE sce_sys SUBDIRS ------------------- */
     char trophy_dir[512], uds_dir[512];
@@ -245,10 +249,11 @@ int dump_ps5_ppsa_app(
 
     /* ------------------- 11. FINALIZE ------------------- */
     /* the caller goes on with the decryption, and says when it is over */
-    const int more = do_decrypt && gpudec_available();
+    const int more = copy_loose || (do_decrypt && gpudec_available());
     write_log(logpath, "=== %s (FLAT): %s ===", more ? "Files copied" : "Dump complete", dst_game);
-    if (more) printf_notification("Files copied: %s\nDecrypting is next.\nKeep the game open.", app_folder);
-    else      printf_notification("Dump complete: %s", app_folder);
+    if (copy_loose) printf_notification("Not finished yet: %s\nThe package is made next.\nKeep the game open.", app_folder);
+    else if (more) printf_notification("Files copied: %s\nDecrypting is next.\nKeep the game open.", app_folder);
+    else printf_notification("Dump complete: %s", app_folder);
 
     return 0;
 }

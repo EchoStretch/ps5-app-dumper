@@ -15,6 +15,7 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,6 +163,10 @@ static int dump_owned_dlc(const job_request_t *req, const char *dlc)
 {
     char why[240] = "";
     if (!req->dlc_fpkg) return 0;
+    if (!req->cfg.unlock_dlc) {
+        write_log(g_log_path, "DLC: those without files are left out (unlock_dlc = 0)");
+        return 0;
+    }
     const int n = fpkg_owned(dlc, req->app.title_id, set_step, why, sizeof(why));
     if (n < 0) write_log(g_log_path, "DLC: those without files are left out, %s", why);
     return n > 0 ? n : 0;
@@ -254,6 +259,8 @@ static void ps4_dump_dirs(const job_request_t *req, char *dump, char *patch, siz
 static int finish_package(job_request_t *req, const char *dump, const char *patch, const char *note)
 {
     char made[1100] = "", why[240] = "";
+    /* again for a dump that was begun without them */
+    if (!req->app.is_ps4) ps5_copy_appmeta(req->app.title_id, dump, g_log_path);
     if (fpkg_finish(req->dest, req->out, req->app.title_id, dump, patch, set_step, made, sizeof(made), why, sizeof(why)) != 0) {
         const int again = fpkg_begun(req->dest);
         if (abort_requested())
@@ -325,13 +332,13 @@ static void worker_resume(job_request_t *req)
     for (int i = 0; i < DUMP_FOLDERS_MAX; i++)
         if (req->folders[i][0]) dump_info_set_int(req->dest, req->folders[i], "leftOut", gpudec_all_it_can(&dec));
     /* a package is not done before finish_package() */
-    for (int i = 0; undone == 0 && !req->cfg.ps4_fpkg && i < DUMP_FOLDERS_MAX; i++) {
+    for (int i = 0; undone == 0 && !req->cfg.fpkg && i < DUMP_FOLDERS_MAX; i++) {
         if (!req->folders[i][0]) continue;
         dump_info_set_string(req->dest, req->folders[i], "state", "done");
         dump_info_set_int(req->dest, req->folders[i], "finished", (int)time(NULL));
     }
 
-    if (undone == 0 && req->cfg.ps4_fpkg) {
+    if (undone == 0 && req->cfg.fpkg) {
         printf_notification("%d of %d missing executables decrypted.\nFinishing the package, please wait...", gpudec_placed(&dec), todo);
         finish_package(req, dump, patch, restart);
         return;
@@ -434,7 +441,7 @@ static void *worker(void *arg)
     }
 
     /* The package's writer reads the whole image, and what never arrived can hang it. */
-    if (req->cfg.ps4_fpkg && ps4_parts_incomplete()) {
+    if (req->cfg.fpkg && req->app.is_ps4 && ps4_parts_incomplete()) {
         finish(JOB_FAILED, "Only a part of this game is installed, usually without other languages, and a package needs all of it. "
                            "Install the rest, or choose folders as PS4 output");
         fpkg_discard(req->out, req->app.title_id);
@@ -454,8 +461,8 @@ static void *worker(void *arg)
     dump_info_write(req->dest, req->app.is_ps4, req->cfg.split, &info);
 
     set_stage("Measuring");
-    uint64_t estimate = req->cfg.ps4_fpkg ? fpkg_installed_size(req->app.title_id) : 0;
-    if (estimate) estimate += estimate / 50 + (256ull << 20);   /* packed alike, and the executables beside it */
+    uint64_t estimate = req->cfg.fpkg ? fpkg_installed_size(req->app.title_id) : 0;
+    if (estimate) estimate += estimate / (req->app.is_ps4 ? 50 : 10) + (256ull << 20);   /* packed alike, and the executables beside it */
     else if (req->app.is_ps4 && ps4_parts_incomplete()) estimate = ps4_parts_bytes();
     if (!estimate) estimate = app_size(&req->app);
 
@@ -520,15 +527,33 @@ static void *worker(void *arg)
               req->cfg.ps4_backport_level, req->cfg.ps5_backport_level, req->cfg.split);
 
     if (req->app.is_ps4) {
-        unpfs_loose = req->cfg.ps4_fpkg;
+        unpfs_loose = req->cfg.fpkg;
         rc = dump_ps4_cusa_app(SANDBOX_PATH, req->app.dir, req->app.patch_dir,
                                req->dest, req->cfg.enable_decrypter,
                                req->cfg.enable_elf2fself, req->cfg.enable_backport);
         unpfs_loose = 0;
     } else {
-        rc = dump_ps5_ppsa_app(SANDBOX_PATH, req->app.dir, req->dest,
+        char root[400], skip[600];
+        copy_loose_t loose = { NULL, root };
+        snprintf(root, sizeof(root), "%s/%s", SANDBOX_PATH, req->app.dir);
+        fpkg_skip_path(req->dest, skip, sizeof(skip));
+        if (req->cfg.fpkg) {
+            loose.skipped = fopen(skip, "w");
+            copy_loose = &loose;
+        }
+        rc = req->cfg.fpkg && !loose.skipped ? -1
+           : dump_ps5_ppsa_app(SANDBOX_PATH, req->app.dir, req->dest,
                                req->cfg.enable_decrypter,
                                req->cfg.enable_elf2fself, req->cfg.enable_backport);
+        copy_loose = NULL;
+        /* the helper reads what is not on it, and that can hang the console */
+        if (loose.skipped) {
+            const int bad = ferror(loose.skipped);
+            if ((fclose(loose.skipped) || bad) && rc == 0) {
+                write_log(g_log_path, "The list of files to leave out could not be written, errno %d", errno);
+                rc = -1;
+            }
+        }
     }
 
     /* the app's info file counts the app alone, each DLC gets its own */
@@ -548,7 +573,7 @@ static void *worker(void *arg)
     char dump[1024] = "", patch[1024] = "", pack_why[240] = "";
     if (req->app.is_ps4) ps4_dump_dirs(req, dump, patch, sizeof(dump));
     else                 snprintf(dump, sizeof(dump), "%s/%s%s", req->dest, req->app.dir, g_folder_suffix);
-    if (req->cfg.ps4_fpkg && rc == 0 && !abort_requested() && !copy_stalled && !copy_failed_count &&
+    if (req->cfg.fpkg && rc == 0 && !abort_requested() && !copy_stalled && !copy_failed_count &&
         fpkg_begin(req->dest, req->app.dir, dump, req->app.patch_dir, patch, req->cfg.ps4_update_apart,
                    set_step, pack_why, sizeof(pack_why)) != 0)
         rc = -1;
@@ -597,7 +622,7 @@ static void *worker(void *arg)
                       info.left_out ? "they cannot be decrypted on this firmware" : "start the dump again to resume");
         if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
-        if (req->cfg.ps4_fpkg && !undone)
+        if (req->cfg.fpkg && !undone)
             printf_notification("%d of %d executables decrypted.\nFinishing the package, please wait...", gpudec_placed(&dec), dec.files);
         else
             printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
@@ -607,7 +632,7 @@ static void *worker(void *arg)
     /* after everything that still changes a file */
     if (rc == 0 && !abort_requested() && sums_write(req->dest, set_step) < 0 && !abort_requested())
         write_log(g_log_path, "Checksums: no complete list for this dump");
-    if (req->cfg.ps4_fpkg && req->cfg.dump_dlc && req->app.dlc_count && rc == 0 && !abort_requested()) {
+    if (req->cfg.fpkg && req->cfg.dump_dlc && req->app.dlc_count && rc == 0 && !abort_requested()) {
         sums_forget(req->dest);         /* the DLC beside the package have lists of their own */
         if (sums_write(req->out, set_step) < 0)
             write_log(g_log_path, "Checksums: no complete list for the DLC");
@@ -658,7 +683,7 @@ static void *worker(void *arg)
             finish(JOB_FAILED, "INCOMPLETE, %d executables %s: %s%s", undone,
                    info.left_out ? "stay encrypted, they cannot be decrypted on this firmware" : "are not usable, start the dump again to resume",
                    req->dest, note);
-        } else if (req->cfg.ps4_fpkg) {
+        } else if (req->cfg.fpkg) {
             /* until the package is there, this is a dump that can be resumed */
             info.state = "incomplete";
             info.finished = time(NULL);
@@ -757,18 +782,18 @@ static int job_start_ex(const char *app_dir, const char *mount,
     req->started = time(NULL);
     job_dest_path(mount, cfg, req->out, sizeof(req->out));
     fpkg_settings(&req->cfg, app.is_ps4);
-    req->dlc_fpkg = req->cfg.ps4_fpkg;
-    if (dlc_only) req->cfg.ps4_fpkg = 0;    /* nothing of the game itself is packed */
+    req->dlc_fpkg = req->cfg.fpkg;
+    if (dlc_only) req->cfg.fpkg = 0;    /* nothing of the game itself is packed */
     cfg = &req->cfg;
-    if (cfg->ps4_fpkg && !cfg->enable_decrypter) {
+    if (cfg->fpkg && !cfg->enable_decrypter) {
         free(req);
-        FAIL("a package needs decrypted executables - switch on Decrypt executables, or choose folders as PS4 output");
+        FAIL("a package needs decrypted executables - switch on Decrypt executables, or choose folders as output");
     }
     if (req->dlc_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
         free(req);
-        FAIL("a package cannot be written to a network share - pick a drive, or choose folders as PS4 output");
+        FAIL("a package cannot be written to a network share - pick a drive, or choose folders as output");
     }
-    if (cfg->ps4_fpkg) fpkg_work_dir(req->out, app.title_id, req->dest, sizeof(req->dest));
+    if (cfg->fpkg) fpkg_work_dir(req->out, app.title_id, req->dest, sizeof(req->dest));
     else               snprintf(req->dest, sizeof(req->dest), "%s", req->out);
 
     if (dlc_only && !app.dlc_count) {
@@ -797,7 +822,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
         return JOB_ERR_EXISTS;
     }
     /* without what was packed there is nothing to go on from */
-    const int lost = cfg->ps4_fpkg && !fpkg_begun(req->dest);
+    const int lost = cfg->fpkg && !fpkg_begun(req->dest);
     req->resume = there == DUMP_INCOMPLETE && !lost && !overwrite && cfg->enable_decrypter && gpudec_available() &&
                   dump_resumable(req->dest, app.title_id, app.is_ps4, cfg->split, req->folders);
     if (there == DUMP_INCOMPLETE && !req->resume && !overwrite && !lost &&
@@ -810,7 +835,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     }
     req->remove_first = (there != DUMP_ABSENT) && !req->resume;
 
-    if (req->remove_first && cfg->ps4_fpkg) {
+    if (req->remove_first && cfg->fpkg) {
         /* a finished package stays until the new one takes its name */
         write_log(g_log_path, "Removing the unfinished package of %s in %s", app.title_id, req->out);
         fpkg_discard(req->out, app.title_id);

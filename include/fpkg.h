@@ -61,6 +61,9 @@ int fpkg_begin(const char *work, const char *app_dir, const char *dump, const ch
 int fpkg_finish(const char *work, const char *dest, const char *title_id, const char *dump, const char *patch,
                 gpudec_step_t step, char *out, size_t out_size, char *err, size_t err_size);
 
+/* What fpkg_begin() leaves out of a PS5 game, when there is such a list. */
+void fpkg_skip_path(const char *work, char *out, size_t out_size);
+
 /* Where things go: the package alone is dest/[Title]-[CUSA01234].pkg. With DLC
    or an update of its own there is a folder of that name with the package in it
    and DLC/ and Updates/ beside it. */

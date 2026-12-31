@@ -45,8 +45,9 @@ extern const size_t        fpkg_elf_len;
 
 void fpkg_settings(dumper_config_t *cfg, int is_ps4)
 {
-    if (!is_ps4) cfg->ps4_fpkg = 0;
-    if (!cfg->ps4_fpkg) return;
+    cfg->fpkg = is_ps4 ? cfg->ps4_fpkg : cfg->ps5_fpkg;
+    if (!is_ps4) cfg->ps4_update_apart = 0;     /* the console has only the updated game */
+    if (!cfg->fpkg) return;
     cfg->split = 3;
     cfg->enable_elf2fself = 0;
 }
@@ -227,7 +228,7 @@ static int place(const char *work, const char *dest, const char *title_id, char 
 dump_presence_t fpkg_presence(const char *dest, const char *title_id, int is_ps4, const dumper_config_t *cfg)
 {
     char work[512];
-    if (!is_ps4 || !cfg->ps4_fpkg) return dump_presence(dest, title_id, is_ps4, cfg->split);
+    if (!cfg->fpkg) return dump_presence(dest, title_id, is_ps4, cfg->split);
     fpkg_work_dir(dest, title_id, work, sizeof(work));
     /* An unfinished one first: with it a finished package is an older one. */
     if (dir_exists(work)) return DUMP_INCOMPLETE;
@@ -280,14 +281,16 @@ static void tell(const char *what, unsigned long long done, unsigned long long o
 {
     static char last[96];
     static time_t started, told;
+    static unsigned long long before;       /* what it starts from was not done in this time */
     const time_t now = time(NULL);
-    if (strcmp(last, what) || done == 0) {
+    if (strcmp(last, what) || done <= before) {
         snprintf(last, sizeof(last), "%s", what);
         started = told = now;
+        before = done;
     }
     if (!of || done >= of || now - told < 7) return;
     told = now;
-    const double gb = 1024.0 * 1024 * 1024, speed = (double)done / (double)(now - started);
+    const double gb = 1024.0 * 1024 * 1024, speed = (double)(done - before) / (double)(now - started);
     const int pct = (int)(done * 100 / of), eta = speed > 0 ? (int)((double)(of - done) / speed) : 0;
     printf_notification_quiet("%s\nProgress: %d%%\n%.2fGB of %.2fGB\nAverage speed: %.2f MB/s\nETA: %02d:%02d:%02d",
                               what, pct, (double)done / gb, (double)of / gb, speed / 1048576, eta / 3600, eta / 60 % 60, eta % 60);
@@ -363,6 +366,10 @@ static int run(const char *const *args, int count, gpudec_step_t step, char *out
     return rc;
 }
 
+static int is_ps5(const char *title_id) { return !strncmp(title_id, "PPSA", 4); }
+
+void fpkg_skip_path(const char *work, char *out, size_t out_size) { snprintf(out, out_size, "%s/left-out.txt", work); }
+
 int fpkg_begin(const char *work, const char *app_dir, const char *dump, const char *patch_dir, const char *patch, int apart,
                gpudec_step_t step, char *err, size_t err_size)
 {
@@ -371,6 +378,13 @@ int fpkg_begin(const char *work, const char *app_dir, const char *dump, const ch
     snprintf(image[1], sizeof(image[1]), SANDBOX_PATH "/%s-nest/pfs_image.dat", patch_dir);
     part_path(work, part, sizeof(part));
     state_path(work, state, sizeof(state));
+    if (is_ps5(app_dir)) {
+        char skip[600], mount[400];
+        fpkg_skip_path(work, skip, sizeof(skip));
+        snprintf(mount, sizeof(mount), SANDBOX_PATH "/%s", app_dir);
+        const char *ps5[] = { "begin-ps5", part, state, mount, dump, skip };
+        return run(ps5, file_exists(skip) ? 6 : 5, step, NULL, 0, err, err_size);
+    }
     const char *args[] = { "begin", part, state, image[0], dump, image[1], patch };
     if (!patch_dir[0] || !apart) return run(args, patch_dir[0] ? 7 : 5, step, NULL, 0, err, err_size);
 
@@ -388,7 +402,7 @@ int fpkg_finish(const char *work, const char *dest, const char *title_id, const 
     state_path(work, state, sizeof(state));
     update_paths(work, upart, ustate, updates, sizeof(upart));
     const int apart = file_exists(upart) || dir_exists(updates);
-    const char *args[] = { "finish", part, state, work, dump, patch };
+    const char *args[] = { is_ps5(title_id) ? "finish-ps5" : "finish", part, state, work, dump, patch };
     /* stays in the working folder until all of it is done, so it can be resumed */
     if (!find_named(work, title_id, ".pkg", 0, out, out_size) &&
         run(args, patch[0] && !apart ? 6 : 5, step, out, out_size, err, err_size) != 0) return -1;
@@ -436,7 +450,7 @@ int fpkg_dlc(const char *dest, const char *title_id, const char *name, const cha
     mkdirs(loose);
     mkdirs(dlc);
     dump_dlc_metadata(title_id, name, loose);
-    const char *args[] = { "addon", part, dlc, mount, loose };
+    const char *args[] = { is_ps5(title_id) ? "addon-ps5" : "addon", part, dlc, mount, loose };
     const int rc = run(args, 5, step, NULL, 0, err, err_size);
     unlink(part);
     dump_remove_tree(loose);

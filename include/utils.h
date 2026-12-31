@@ -17,6 +17,7 @@ along with this program; see the file COPYING. If not, see
 #ifndef UTILS_H
 #define UTILS_H
 
+#include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <pthread.h>
@@ -44,6 +45,10 @@ int copy_file_track(const char *src, const char *dst);
 /* logs and counts a file that did not get into the dump */
 void copy_failed(const char *src, long long size, int err);
 void copy_dir_recursive_tracked(const char *src, const char *dst);
+/* While it is set only sce_sys and the executables are copied, and the files
+   left out for playgo_skip() are written to it, one a line, as below its root. */
+typedef struct { FILE *skipped; const char *root; } copy_loose_t;
+extern copy_loose_t *copy_loose;
 void size_walker(const char *path, size_t *acc);
 void tree_walker(const char *path, size_t *acc, size_t *files);
 long long copy_eta(uint64_t total);
@@ -87,6 +92,8 @@ typedef struct {
     int  enable_logging;
     int  split;                /* 0-3, PS4 only */
     int  ps4_fpkg;             /* 1 -> a PS4 game becomes a package, not a folder */
+    int  ps5_fpkg;             /* the same of a PS5 game */
+    int  fpkg;                 /* the one of the two that goes for the title: fpkg_settings() */
     int  ps4_update_apart;     /* 1 -> with ps4_fpkg: the update is a package of its own */
     int  enable_webui;         /* 1 -> serve the web UI instead of dumping right away */
     int  web_port;
@@ -94,6 +101,7 @@ typedef struct {
     char dump_subdir[64];      /* dump folder below a drive's mount point */
     char dump_subdir_console[64]; /* the same below /data, the console's own storage */
     int  queue_delay;          /* seconds a queued title gets to load before its dump */
+    int  unlock_dlc;           /* 1 -> packages for owned DLC without files, by the licence database */
     int  dump_dlc;             /* 1 -> the DLC mounted with a title go along with it   */
     int  folder_titles;        /* 1 -> the game's title behind its dump folders' names */
     int  check_free_space;     /* 0 -> start a dump that does not fit, config.ini only  */

@@ -573,6 +573,16 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
               <button type="button" data-v="1">Separate</button>
             </div>
           </div>
+          <div class="row" id="row-fpkg5">
+            <div class="txt">
+              <div class="label">PS5 output</div>
+              <div class="hint" id="fpkg5-hint">A folder, or a package to install</div>
+            </div>
+            <div class="seg" id="c-fpkg5" role="group" aria-label="PS5 output">
+              <button type="button" data-v="0">Folder</button>
+              <button type="button" data-v="1">fPKG</button>
+            </div>
+          </div>
           <div class="row" id="row-split">
             <div class="txt">
               <div class="label">PS4 split mode</div>
@@ -601,6 +611,13 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
                 <div class="hint">The additional content mounted with a game goes with it, each DLC as a folder of its own next to the game's.</div>
               </div>
               <label class="sw"><input type="checkbox" id="c-dlc"><span></span></label>
+            </div>
+            <div class="row" id="row-unlock">
+              <div class="txt">
+                <div class="label">Unlock-only DLC (fPKG)</div>
+                <div class="hint">DLC you own that hold no files get a small package as well. Reads the console's licence database. Turn it off if that causes trouble on your firmware.</div>
+              </div>
+              <label class="sw"><input type="checkbox" id="c-unlock"><span></span></label>
             </div>
             <div class="row">
               <div class="txt">
@@ -1724,6 +1741,7 @@ function applyConfig(c){
   $("c-decrypt").checked  = !!c.enableDecrypter;
   $("c-logging").checked  = !!c.enableLogging;
   if($("c-dlc")) $("c-dlc").checked = c.dumpDlc !== 0;
+  $("c-unlock").checked = c.unlockDlc !== 0;
   if($("c-ftitles")) $("c-ftitles").checked = c.folderTitles !== 0;
   $("c-fself").checked    = !!c.enableElf2fself;
   $("c-backport").checked = !!c.enableBackport;
@@ -1740,12 +1758,18 @@ function applyConfig(c){
   Array.prototype.forEach.call($("c-fpkg").querySelectorAll("button"), function(b){
     b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4Fpkg ? 1 : 0)));
   });
+  Array.prototype.forEach.call($("c-fpkg5").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps5Fpkg ? 1 : 0)));
+  });
   Array.prototype.forEach.call($("c-apart").querySelectorAll("button"), function(b){
     b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4UpdateApart ? 1 : 0)));
   });
-  $("fself-hint").textContent = c.ps4Fpkg ? "Re-sign decrypted executables. A PS4 package always has them signed." : "Re-sign decrypted executables";
+  $("fself-hint").textContent = c.ps4Fpkg || c.ps5Fpkg ? "Re-sign decrypted executables. A package always has them signed." : "Re-sign decrypted executables";
   $("fpkg-hint").textContent = !c.ps4Fpkg ? "A folder, or a package to install"
     : c.enableDecrypter ? "About as large as the installed game. DLC you own get packages of their own, in a folder with it. Signed (FSELF), ready to install."
+    : "Needs \u201cDecrypt executables\u201d";
+  $("fpkg5-hint").textContent = !c.ps5Fpkg ? "A folder, or a package to install"
+    : c.enableDecrypter ? "The updated game as one package, DLC as packages of their own. Signed (FSELF), ready to install."
     : "Needs \u201cDecrypt executables\u201d";
 
   var on = !!c.enableBackport;
@@ -1770,13 +1794,16 @@ function collectConfig(){
     if(b.getAttribute("aria-pressed") === "true") split = Number(b.getAttribute("data-v"));
   });
   var fpkg = $("c-fpkg").querySelector('[aria-pressed="true"]');
+  var fpkg5 = $("c-fpkg5").querySelector('[aria-pressed="true"]');
   var apart = $("c-apart").querySelector('[aria-pressed="true"]');
   return {
     ps4UpdateApart:  apart && apart.getAttribute("data-v") === "1" ? 1 : 0,
     ps4Fpkg:         fpkg && fpkg.getAttribute("data-v") === "1" ? 1 : 0,
+    ps5Fpkg:         fpkg5 && fpkg5.getAttribute("data-v") === "1" ? 1 : 0,
     enableDecrypter: $("c-decrypt").checked ? 1 : 0,
     enableLogging:   $("c-logging").checked ? 1 : 0,
     dumpDlc:         $("c-dlc") && $("c-dlc").checked ? 1 : 0,
+    unlockDlc:       $("c-unlock").checked ? 1 : 0,
     folderTitles:    $("c-ftitles") && $("c-ftitles").checked ? 1 : 0,
     enableElf2fself: $("c-fself").checked ? 1 : 0,
     enableBackport:  $("c-backport").checked ? 1 : 0,
@@ -1806,7 +1833,7 @@ function saveConfig(){
 }
 
 function wireSettings(){
-  ["c-decrypt","c-logging","c-fself","c-dlc","c-ftitles","c-backport","c-auto"].forEach(function(id){
+  ["c-decrypt","c-logging","c-fself","c-dlc","c-unlock","c-ftitles","c-backport","c-auto"].forEach(function(id){
     $(id).addEventListener("change", function(){
       if(id === "c-backport" && $(id).checked)
         toast("Backporting is experimental and can break the dump.", "bad");
@@ -1818,7 +1845,7 @@ function wireSettings(){
   $("c-subdir").addEventListener("change", saveConfig);
   $("c-subdir-console").addEventListener("change", saveConfig);
   $("c-qdelay").addEventListener("change", saveConfig);
-  ["c-split", "c-fpkg", "c-apart"].forEach(function(id){
+  ["c-split", "c-fpkg", "c-fpkg5", "c-apart"].forEach(function(id){
     var all = $(id).querySelectorAll("button");
     Array.prototype.forEach.call(all, function(b){
       b.addEventListener("click", function(){
@@ -1882,10 +1909,12 @@ function updatePlatformOptions(){
 
   /* PS4-only: split layout + PS4 SDK target. PS5-only: PS5 SDK target. */
   $("row-fpkg").hidden  = !p.ps4;
+  $("row-unlock").hidden = !(state.config && state.config.dumpDlc !== 0 && (p.ps4 && state.config.ps4Fpkg || p.ps5 && state.config.ps5Fpkg));
   $("row-apart").hidden = !p.ps4 || !(state.config && state.config.ps4Fpkg);
   $("row-split").hidden = !p.ps4 || !!(state.config && state.config.ps4Fpkg);
   $("row-bp4").hidden   = !p.ps4;
   $("row-bp5").hidden   = !p.ps5;
+  $("row-fpkg5").hidden = !p.ps5;
 
   /* rebuilt only on change: the switch in it must survive the status poll */
   var sig = p.ps4 + "|" + p.ps5 + "|" + !!p.all;

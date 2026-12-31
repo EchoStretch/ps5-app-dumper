@@ -64,6 +64,10 @@ static const whb_cfg_key_t g_keys[] = {
     { .ini_name = "ps4_update_apart", .web_name = "ps4UpdateApart", .type = WHB_CFG_BOOL, .def = 0,
       .comment = "; ps4_update_apart = 0 -> the update is merged into the package (default)\n"
                  "; ps4_update_apart = 1 -> it is a package of its own, for that of the game beside it\n" },
+    { .ini_name = "ps5_fpkg", .web_name = "ps5Fpkg", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; === PS5 Output ===\n"
+                 "; ps5_fpkg = 0 -> a folder (default)\n"
+                 "; ps5_fpkg = 1 -> a package to install, with the update in it. fself does not apply\n" },
     { .ini_name = "enable_webui", .web_name = "enableWebui", .type = WHB_CFG_BOOL, .def = 1,
       .comment = "; === Web UI ===\n"
                  "; enable_webui = 1 -> serve the web interface (default)\n"
@@ -77,6 +81,11 @@ static const whb_cfg_key_t g_keys[] = {
       .comment = "; === Additional content ===\n"
                  "; dump_dlc = 1 -> the DLC mounted with a title are dumped along with it, each as a\n"
                  ";                 folder of its own next to the game's (default)\n" },
+    { .ini_name = "unlock_dlc", .web_name = "unlockDlc", .type = WHB_CFG_BOOL, .def = 1,
+      .comment = "; unlock_dlc = 1 -> with ps4_fpkg or ps5_fpkg, and dump_dlc: DLC without files, which only unlock\n"
+                 ";                   something, get packages too. Which ones the account owns is read\n"
+                 ";                   from the console's licence database (default)\n"
+                 "; unlock_dlc = 0 -> that database is left alone\n" },
     { .ini_name = "folder_titles", .web_name = "folderTitles", .type = WHB_CFG_BOOL, .def = 1,
       .comment = "; === Folder names ===\n"
                  "; folder_titles = 1 -> the game's title goes behind its dump folders' names:\n"
@@ -116,11 +125,13 @@ void cfg_snapshot(dumper_config_t *out)
     out->split              = whb_config_int("split", 3);
     out->ps4_fpkg           = whb_config_int("ps4_fpkg", 0);
     out->ps4_update_apart   = whb_config_int("ps4_update_apart", 0);
+    out->ps5_fpkg           = whb_config_int("ps5_fpkg", 0);
     out->enable_webui       = whb_config_int("enable_webui", 1);
     out->web_port           = whb_config_int("web_port", whb_app()->default_port);
     out->auto_start         = whb_config_int("auto_start", 0);
     out->queue_delay        = whb_config_int("queue_delay", 30);
     out->dump_dlc           = whb_config_int("dump_dlc", 1);
+    out->unlock_dlc         = whb_config_int("unlock_dlc", 1);
     out->folder_titles      = whb_config_int("folder_titles", 1);
     out->check_free_space   = whb_config_int("check_free_space", 1);
     whb_config_str("dump_subdir", out->dump_subdir, sizeof(out->dump_subdir));
