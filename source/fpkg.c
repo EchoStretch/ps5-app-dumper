@@ -275,6 +275,26 @@ uint64_t fpkg_installed_size(const char *title_id)
 
 static unsigned long long owned_count;      /* the number of run()'s last "OK" */
 
+/* On the screen and in the log, as often as the copy says how far it is. */
+static void tell(const char *what, unsigned long long done, unsigned long long of)
+{
+    static char last[96];
+    static time_t started, told;
+    const time_t now = time(NULL);
+    if (strcmp(last, what) || done == 0) {
+        snprintf(last, sizeof(last), "%s", what);
+        started = told = now;
+    }
+    if (!of || done >= of || now - told < 7) return;
+    told = now;
+    const double gb = 1024.0 * 1024 * 1024, speed = (double)done / (double)(now - started);
+    const int pct = (int)(done * 100 / of), eta = speed > 0 ? (int)((double)(of - done) / speed) : 0;
+    printf_notification_quiet("%s\nProgress: %d%%\n%.2fGB of %.2fGB\nAverage speed: %.2f MB/s\nETA: %02d:%02d:%02d",
+                              what, pct, (double)done / gb, (double)of / gb, speed / 1048576, eta / 3600, eta / 60 % 60, eta % 60);
+    write_log(g_log_path, "%s: %d%% %.2f/%.2f GB Average speed: %.2f MB/s ETA: %02d:%02d:%02d",
+              what, pct, (double)done / gb, (double)of / gb, speed / 1048576, eta / 3600, eta / 60 % 60, eta % 60);
+}
+
 /* Runs the helper with one argument a line. "OK <size> <path>" ends it well. */
 static int run(const char *const *args, int count, gpudec_step_t step, char *out, size_t out_size, char *err, size_t err_size)
 {
@@ -318,7 +338,8 @@ static int run(const char *const *args, int count, gpudec_step_t step, char *out
             have = 0;
             if (sscanf(line, "P %llu %llu %n", &done, &of, &at) >= 2 && at) {
                 char what[96];
-                snprintf(what, sizeof(what), "%s, MB", line + at);
+                tell(line + at, done, of);
+                snprintf(what, sizeof(what), "%s, MB", line + at);      /* the page goes by the ", MB" */
                 step(what, (int)(done >> 20), (int)(of >> 20));
             } else if (!strncmp(line, "L ", 2)) {
                 write_log(g_log_path, "Package: %s", line + 2);

@@ -1561,8 +1561,10 @@ function queuePhase(item){
   /* a stop or skip is under way - the percentage would say the opposite */
   if(item.state === "dumping" && jobStopping()) return "stopping…";
 
-  if(item.state === "dumping" && state.job && state.job.step)
-    return state.job.step.total ? "decrypting " + stepPct(state.job.step) + "%" : "decrypting";
+  if(item.state === "dumping" && state.job && state.job.step){
+    var doing = stepInMb(state.job) ? "packaging" : "decrypting";
+    return state.job.step.total ? doing + " " + stepPct(state.job.step) + "%" : doing;
+  }
   if(item.state === "dumping" && state.job && state.job.totalBytes)
     return label + " " + Math.min(100, Math.floor(state.job.copiedBytes / state.job.totalBytes * 100)) + "%";
   if((item.state === "launching" || item.state === "settling") && wait > 0)
@@ -2044,21 +2046,31 @@ function speed(job){
 
 function stepPct(st){ return Math.min(100, Math.floor(st.done / st.total * 100)); }
 
+/* A package is packed and checked in megabytes: its stage ends in ", MB". */
+function stepInMb(job){ return !!job.step && /, MB$/.test(job.stage || ""); }
+function stageName(job){ return (job.stage || "").replace(/, MB$/, ""); }
+
 /* After the copy the same area counts files: loading, decrypting, checking. */
 function renderStep(job){
+  var mb = stepInMb(job);
   var st = job.step, known = st.total > 0, now = job.now || Date.now()/1000;
   $("k-copied").textContent = "Done";
   $("pctnum").textContent = known ? stepPct(st) : "…";
   $("pctsign").textContent = known ? "%" : "";
   $("pbar").style.width = (known ? stepPct(st) : 100) + "%";
-  $("s-copied").textContent = known ? st.done.toLocaleString() + (st.done === 1 ? " file" : " files") : "—";
-  $("s-total").textContent = known ? st.total.toLocaleString() + (st.total === 1 ? " file" : " files") : "—";
+  $("s-copied").textContent = known && mb ? bytes(st.done * 1048576) : known ? st.done.toLocaleString() + (st.done === 1 ? " file" : " files") : "—";
+  $("s-total").textContent = known && mb ? bytes(st.total * 1048576) : known ? st.total.toLocaleString() + (st.total === 1 ? " file" : " files") : "—";
   var took = st.started ? now - st.started : 0;
   var rate = known && took > 2 ? st.done / took : 0;
-  $("s-speed").textContent = rate >= 1 ? Math.round(rate).toLocaleString() + " files/s" : "—";
+  if(mb){
+    if(state.stepStage !== job.stage){ state.stepStage = job.stage; state.samples = []; }
+    var fast = speed({copiedBytes: st.done * 1048576});
+    $("s-speed").textContent = fast > 0 ? (fast / 1048576).toFixed(1) + " MB/s" : "—";
+  } else
+    $("s-speed").textContent = rate >= 1 ? Math.round(rate).toLocaleString() + " files/s" : "—";
   $("s-elapsed").textContent = clock(job.started ? now - job.started : 0);
   /* a handful of files says nothing: the biggest one comes last */
-  $("s-eta").textContent = rate > 0 && st.total >= 500 ? clock((st.total - st.done) / rate) : "—";
+  $("s-eta").textContent = rate > 0 && (mb ? took > 5 : st.total >= 500) ? clock((st.total - st.done) / rate) : "—";
   $("s-file").textContent = "";
   $("s-file").setAttribute("title", "");
 }
@@ -2070,12 +2082,13 @@ function renderJob(job){
 
   if(!active && !done){ box.classList.remove("show"); return; }
   box.classList.add("show");
-  $("jobstage").textContent = active ? (job.stage || job.state) : job.state;
+  $("jobstage").textContent = active ? (stageName(job) || job.state) : job.state;
 
   if(active){
     live.style.display = "";
     verdict.style.display = "none";
     if(job.step){ renderStep(job); return; }
+    state.stepStage = "";
     $("k-copied").textContent = "Copied";
     $("pctsign").textContent = "%";
 
@@ -2105,7 +2118,7 @@ function renderJob(job){
     state.samples = [];
 
     var kind = job.state === "done" ? "ok" : job.state === "aborted" ? "warn" : "bad";
-    var head = job.state === "done" ? "Dump complete"
+    var head = job.state === "done" ? (/^Package/.test(job.message || "") ? "Package complete" : "Dump complete")
              : job.state === "aborted" ? "Stopped"
              : /^INCOMPLETE/.test(job.message || "") ? "Dump INCOMPLETE" : "Dump failed";
     var took = job.finished && job.started ? " · " + clock(job.finished - job.started) : "";

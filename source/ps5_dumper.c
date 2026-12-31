@@ -244,8 +244,11 @@ int dump_ps5_ppsa_app(
     }
 
     /* ------------------- 11. FINALIZE ------------------- */
-    write_log(logpath, "=== Dump complete (FLAT): %s ===", dst_game);
-    printf_notification("Dump complete: %s", app_folder);
+    /* the caller goes on with the decryption, and says when it is over */
+    const int more = do_decrypt && gpudec_available();
+    write_log(logpath, "=== %s (FLAT): %s ===", more ? "Files copied" : "Dump complete", dst_game);
+    if (more) printf_notification("Files copied: %s\nDecrypting is next.\nKeep the game open.", app_folder);
+    else      printf_notification("Dump complete: %s", app_folder);
 
     return 0;
 }

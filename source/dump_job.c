@@ -261,14 +261,15 @@ static int finish_package(job_request_t *req, const char *dump, const char *patc
         else
             finish(JOB_FAILED, "INCOMPLETE, the package could not be finished: %s%s", why,
                    again ? ". Start the dump again to resume" : ". Dump the game anew");
-        printf_notification("The package could not be finished, see the log.");
+        printf_notification("The package could not be finished, see the log.%s", gpudec_used() ? "\nRestart the PS5 now." : "");
         return -1;
     }
     set_stage("Cleaning up");
     if (fpkg_discard(req->out, req->app.title_id) != 0)
         write_log(g_log_path, "Warning: %s could not be removed completely, it is not needed any more", req->dest);
     finish(JOB_DONE, "Package complete: %s%s", made, note);
-    printf_notification("Package finished:\n%s", strrchr(made, '/') ? strrchr(made, '/') + 1 : made);
+    printf_notification("Package finished:\n%s%s", strrchr(made, '/') ? strrchr(made, '/') + 1 : made,
+                        gpudec_used() ? "\nRestart the PS5 now." : "");
     return 0;
 }
 
@@ -331,6 +332,7 @@ static void worker_resume(job_request_t *req)
     }
 
     if (undone == 0 && req->cfg.ps4_fpkg) {
+        printf_notification("%d of %d missing executables decrypted.\nFinishing the package, please wait...", gpudec_placed(&dec), todo);
         finish_package(req, dump, patch, restart);
         return;
     }
@@ -595,8 +597,11 @@ static void *worker(void *arg)
                       info.left_out ? "they cannot be decrypted on this firmware" : "start the dump again to resume");
         if (dec.encrypted)
             write_log(g_log_path, "Do not fetch this dump with an FTP server that decrypts: it would crash the console");
-        printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
-                            gpudec_placed(&dec), dec.files, gpudec_used() ? "\nRestart the PS5 now." : "");
+        if (req->cfg.ps4_fpkg && !undone)
+            printf_notification("%d of %d executables decrypted.\nFinishing the package, please wait...", gpudec_placed(&dec), dec.files);
+        else
+            printf_notification("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
+                                gpudec_placed(&dec), dec.files, gpudec_used() ? "\nRestart the PS5 now." : "");
     }
 
     /* after everything that still changes a file */

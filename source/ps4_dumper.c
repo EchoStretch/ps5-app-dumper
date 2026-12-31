@@ -384,8 +384,12 @@ int dump_ps4_cusa_app_real(
         }
     }
 
-    write_log(logpath, "Dump complete - split=%d", g_split_mode);
-    printf_notification("Dump complete: %s", title_id);
+    /* the caller goes on with a package or the decryption, and says when it is over */
+    const int more = unpfs_loose || (do_decrypt && gpudec_available());
+    write_log(logpath, "%s - split=%d", more ? "Files copied" : "Dump complete", g_split_mode);
+    if (unpfs_loose) printf_notification("Not finished yet: %s\nThe package is made next.\nKeep the game open.", title_id);
+    else if (more)   printf_notification("Files copied: %s\nDecrypting is next.\nKeep the game open.", title_id);
+    else             printf_notification("Dump complete: %s", title_id);
     return 0;
 }
 
