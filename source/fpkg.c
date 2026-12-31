@@ -27,6 +27,7 @@ along with this program; see the file COPYING. If not, see
 
 #include "app_scan.h"
 #include "fpkg.h"
+#include "ps5_dumper.h"
 #include "utils.h"
 
 extern const unsigned char fpkg_elf[];
@@ -37,6 +38,10 @@ extern const size_t        fpkg_elf_len;
 /* It says something twice a second while it works; opening a large game or a
    slow drive's flush can take a while. */
 #define SILENT_MAX  600
+/* what the console's account owns */
+#ifndef ENTITLEMENTS
+#define ENTITLEMENTS "/system_data/priv/license/entitlement4.db"
+#endif
 
 void fpkg_settings(dumper_config_t *cfg, int is_ps4)
 {
@@ -54,21 +59,169 @@ void fpkg_work_dir(const char *dest, const char *title_id, char *out, size_t out
 static void part_path(const char *work, char *out, size_t out_size)  { snprintf(out, out_size, "%s/package.part", work); }
 static void state_path(const char *work, char *out, size_t out_size) { snprintf(out, out_size, "%s/package.state", work); }
 
-/* "[Title]-[CUSA01234].pkg", as the helper names one. */
-static int package_there(const char *dest, const char *title_id)
+static int any_file(const char *dir)
 {
-    char tail[32];
+    struct dirent *e;
+    int any = 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    while (!any && (e = readdir(d))) any = e->d_name[0] != '.';
+    closedir(d);
+    return any;
+}
+
+/* The entry of dest called "[Title]-[CUSA01234]" and then end, as the helper
+   names a package. */
+static int find_named(const char *dest, const char *title_id, const char *end, int dir, char *out, size_t out_size)
+{
+    char tail[32], p[700];
     struct dirent *e;
     int found = 0;
-    const size_t len = (size_t)snprintf(tail, sizeof(tail), "[%s].pkg", title_id);
+    const size_t len = (size_t)snprintf(tail, sizeof(tail), "[%s]%s", title_id, end);
     DIR *d = opendir(dest);
     if (!d) return 0;
     while (!found && (e = readdir(d))) {
         const size_t n = strlen(e->d_name);
-        found = e->d_name[0] == '[' && n >= len && !strcmp(e->d_name + n - len, tail);
+        if (e->d_name[0] != '[' || n < len || strcmp(e->d_name + n - len, tail)) continue;
+        snprintf(p, sizeof(p), "%s/%s", dest, e->d_name);
+        found = dir ? dir_exists(p) : file_exists(p);
+        if (found && out) snprintf(out, out_size, "%s", p);
     }
     closedir(d);
     return found;
+}
+
+static int package_there(const char *dest, const char *title_id)
+{
+    char dir[700];
+    return find_named(dest, title_id, ".pkg", 0, NULL, 0) ||
+           (find_named(dest, title_id, "", 1, dir, sizeof(dir)) && find_named(dir, title_id, ".pkg", 0, NULL, 0));
+}
+
+/* As the helper's file_name(): what a file system or a tool may trip over is
+   left out. */
+static void game_name(const char *title, const char *title_id, char *out, size_t out_size)
+{
+    char t[128];
+    size_t n = 0;
+    for (const unsigned char *c = (const unsigned char *)title; *c && n < sizeof(t) - 5; ) {
+        if (c[0] == 0xE2 && c[1] == 0x84 && c[2] == 0xA2) { c += 3; continue; }                /* TM */
+        if (c[0] == 0xC2 && (c[1] == 0xAE || c[1] == 0xA9)) { c += 2; continue; }              /* (R), (C) */
+        if (*c < 0x20 || strchr("<>:\"/\\|?*", *c)) { c++; continue; }
+        if (*c == ' ' && (!n || t[n - 1] == ' ')) { c++; continue; }
+        t[n++] = (char)*c++;
+    }
+    while (n && ((t[n - 1] & 0xC0) == 0x80 ? 0 : t[n - 1] == ' ' || t[n - 1] == '.')) n--;
+    t[n] = '\0';
+    if (n) snprintf(out, out_size, "[%s]-[%s]", t, title_id);
+    else   snprintf(out, out_size, "[%s]", title_id);
+}
+
+/* dest/X.pkg to dest/X/X.pkg; made is changed to say so. */
+static int into_folder(char *made, size_t made_size)
+{
+    char dir[700], to[1000];
+    const size_t n = strlen(made);
+    const char *name = strrchr(made, '/');
+    if (n < 5 || !name || strcmp(made + n - 4, ".pkg")) return -1;
+    snprintf(dir, sizeof(dir), "%.*s", (int)(n - 4), made);
+    snprintf(to, sizeof(to), "%s%s", dir, name);
+    mkdirs(dir);
+    if (rename(made, to) != 0) {
+        write_log(g_log_path, "Package: %s could not be moved into its folder, errno %d", made, errno);
+        rmdir(dir);
+        return -1;
+    }
+    snprintf(made, made_size, "%s", to);
+    return 0;
+}
+
+void fpkg_dlc_dir(const char *dest, const char *title_id, const char *title, int make, char *out, size_t out_size)
+{
+    char game[700], pkg[1000], name[200];
+    if (!find_named(dest, title_id, "", 1, game, sizeof(game))) {
+        if (find_named(dest, title_id, ".pkg", 0, pkg, sizeof(pkg))) {
+            snprintf(game, sizeof(game), "%.*s", (int)strlen(pkg) - 4, pkg);
+            if (make) into_folder(pkg, sizeof(pkg));
+        } else {
+            game_name(title, title_id, name, sizeof(name));
+            snprintf(game, sizeof(game), "%s/%s", dest, name);
+        }
+    }
+    snprintf(out, out_size, "%s/DLC", game);
+    if (make) mkdirs(out);
+}
+
+void fpkg_dlc_waiting(const char *work, char *out, size_t out_size) { snprintf(out, out_size, "%s/DLC", work); }
+
+void fpkg_dlc_dir_drop(const char *dlc)
+{
+    char game[1000];
+    snprintf(game, sizeof(game), "%.*s", (int)(strrchr(dlc, '/') - dlc), dlc);
+    if (rmdir(dlc) == 0) rmdir(game);       /* neither goes when something is in it */
+}
+
+/* An update only goes over the package it was made with, and that one is being
+   replaced. Takes no file but those named as ours. */
+static void drop_old_updates(const char *dir, const char *title_id)
+{
+    char updates[1000], mark[32], p[1400];
+    struct dirent *e;
+    snprintf(updates, sizeof(updates), "%s/Updates", dir);
+    snprintf(mark, sizeof(mark), "[%s]-[v", title_id);
+    DIR *d = opendir(updates);
+    if (!d) return;
+    while ((e = readdir(d))) {
+        const size_t n = strlen(e->d_name);
+        if (e->d_name[0] != '[' || n < 5 || strcmp(e->d_name + n - 5, "].pkg") || !strstr(e->d_name, mark)) continue;
+        snprintf(p, sizeof(p), "%s/%s", updates, e->d_name);
+        write_log(g_log_path, "Package: removing %s, it was made for the package that is replaced", p);
+        unlink(p);
+    }
+    closedir(d);
+    rmdir(updates);
+}
+
+/* Everything is finished: from the working folder to dest, in a folder of the
+   game's when something goes beside its package. made is where that is. */
+static int place(const char *work, const char *dest, const char *title_id, char *made, size_t made_size)
+{
+    static const char *const beside[] = { "DLC", "Updates" };
+    char from[2][600], dir[1000], to[1000];
+    int any = 0, rc = 0;
+    for (int k = 0; k < 2; k++) {
+        snprintf(from[k], sizeof(from[k]), "%s/%s", work, beside[k]);
+        any |= any_file(from[k]);
+    }
+    snprintf(to, sizeof(to), "%s%s", dest, strrchr(made, '/'));
+    if (rename(made, to) != 0) {
+        write_log(g_log_path, "Package: %s could not be moved to %s, errno %d", made, to, errno);
+        return -1;
+    }
+    snprintf(made, made_size, "%s", to);
+    snprintf(dir, sizeof(dir), "%.*s", (int)strlen(made) - 4, made);
+    /* a folder from an earlier dump is used again */
+    if (!any && !dir_exists(dir)) return 0;
+    drop_old_updates(dir, title_id);
+    if (into_folder(made, made_size) != 0) return -1;
+    for (int k = 0; k < 2; k++) {
+        struct dirent *e;
+        if (!any_file(from[k])) continue;
+        snprintf(to, sizeof(to), "%s/%s", dir, beside[k]);
+        mkdirs(to);
+        DIR *d = opendir(from[k]);
+        while (d && (e = readdir(d))) {
+            char a[1400], b[1400];
+            if (e->d_name[0] == '.') continue;
+            snprintf(a, sizeof(a), "%s/%s", from[k], e->d_name);
+            snprintf(b, sizeof(b), "%s/%s", to, e->d_name);
+            if (rename(a, b) == 0) continue;
+            write_log(g_log_path, "Package: %s could not be moved to %s, errno %d", a, b, errno);
+            rc = -1;
+        }
+        if (d) closedir(d);
+    }
+    return rc;
 }
 
 dump_presence_t fpkg_presence(const char *dest, const char *title_id, int is_ps4, const dumper_config_t *cfg)
@@ -81,13 +234,26 @@ dump_presence_t fpkg_presence(const char *dest, const char *title_id, int is_ps4
     return package_there(dest, title_id) ? DUMP_PRESENT : DUMP_ABSENT;
 }
 
+/* An update on its own: these are there from its begin to its end, and then
+   Updates/ is. */
+static void update_paths(const char *work, char *part, char *state, char *dir, size_t size)
+{
+    snprintf(part, size, "%s/update.part", work);
+    snprintf(state, size, "%s/update.state", work);
+    snprintf(dir, size, "%s/Updates", work);
+}
+
 int fpkg_begun(const char *work)
 {
-    char p[600];
-    state_path(work, p, sizeof(p));
-    if (!file_exists(p)) return 0;
-    part_path(work, p, sizeof(p));
-    return file_exists(p);
+    char part[600], state[600], upart[600], ustate[600], updates[600];
+    const char *id = strrchr(work, '-');
+    part_path(work, part, sizeof(part));
+    state_path(work, state, sizeof(state));
+    /* the game's may be finished already, and wait for the update's */
+    if (!(file_exists(state) && file_exists(part)) && !(id && find_named(work, id + 1, ".pkg", 0, NULL, 0))) return 0;
+    update_paths(work, upart, ustate, updates, sizeof(upart));
+    if (!file_exists(upart) && !dir_exists(updates)) return 1;      /* it has none of its own */
+    return any_file(updates) || (file_exists(upart) && file_exists(ustate));
 }
 
 uint64_t fpkg_installed_size(const char *title_id)
@@ -106,6 +272,8 @@ uint64_t fpkg_installed_size(const char *title_id)
         }
     return size[0] ? size[0] + size[1] : 0;
 }
+
+static unsigned long long owned_count;      /* the number of run()'s last "OK" */
 
 /* Runs the helper with one argument a line. "OK <size> <path>" ends it well. */
 static int run(const char *const *args, int count, gpudec_step_t step, char *out, size_t out_size, char *err, size_t err_size)
@@ -158,7 +326,8 @@ static int run(const char *const *args, int count, gpudec_step_t step, char *out
                 snprintf(err, err_size, "%s", line + 4);
                 more = 0;
             } else if (sscanf(line, "OK %llu %n", &done, &at) >= 1 && at) {
-                write_log(g_log_path, "Package: %llu MB, %s", done >> 20, line + at);
+                owned_count = done;
+                if (strcmp(args[0], "owned")) write_log(g_log_path, "Package: %llu MB, %s", done >> 20, line + at);
                 if (out) snprintf(out, out_size, "%s", line + at);
                 rc = 0;
                 more = 0;
@@ -173,7 +342,7 @@ static int run(const char *const *args, int count, gpudec_step_t step, char *out
     return rc;
 }
 
-int fpkg_begin(const char *work, const char *app_dir, const char *dump, const char *patch_dir, const char *patch,
+int fpkg_begin(const char *work, const char *app_dir, const char *dump, const char *patch_dir, const char *patch, int apart,
                gpudec_step_t step, char *err, size_t err_size)
 {
     char part[600], state[600], image[2][400];
@@ -182,17 +351,76 @@ int fpkg_begin(const char *work, const char *app_dir, const char *dump, const ch
     part_path(work, part, sizeof(part));
     state_path(work, state, sizeof(state));
     const char *args[] = { "begin", part, state, image[0], dump, image[1], patch };
-    return run(args, patch_dir[0] ? 7 : 5, step, NULL, 0, err, err_size);
+    if (!patch_dir[0] || !apart) return run(args, patch_dir[0] ? 7 : 5, step, NULL, 0, err, err_size);
+
+    char upart[600], ustate[600], updates[600];
+    update_paths(work, upart, ustate, updates, sizeof(upart));
+    const char *update[] = { "begin-update", upart, ustate, image[1], patch };
+    return run(update, 5, step, NULL, 0, err, err_size) != 0 ? -1 : run(args, 5, step, NULL, 0, err, err_size);
 }
 
-int fpkg_finish(const char *work, const char *dest, const char *dump, const char *patch,
+int fpkg_finish(const char *work, const char *dest, const char *title_id, const char *dump, const char *patch,
                 gpudec_step_t step, char *out, size_t out_size, char *err, size_t err_size)
 {
-    char part[600], state[600];
+    char part[600], state[600], upart[600], ustate[600], updates[600];
     part_path(work, part, sizeof(part));
     state_path(work, state, sizeof(state));
-    const char *args[] = { "finish", part, state, dest, dump, patch };
-    return run(args, patch[0] ? 6 : 5, step, out, out_size, err, err_size);
+    update_paths(work, upart, ustate, updates, sizeof(upart));
+    const int apart = file_exists(upart) || dir_exists(updates);
+    const char *args[] = { "finish", part, state, work, dump, patch };
+    /* stays in the working folder until all of it is done, so it can be resumed */
+    if (!find_named(work, title_id, ".pkg", 0, out, out_size) &&
+        run(args, patch[0] && !apart ? 6 : 5, step, out, out_size, err, err_size) != 0) return -1;
+    if (apart && !any_file(updates)) {
+        const char *update[] = { "finish-update", upart, ustate, updates, patch, out };
+        mkdirs(updates);
+        if (run(update, 6, step, NULL, 0, err, err_size) != 0) return -1;
+    }
+    if (place(work, dest, title_id, out, out_size) == 0) return 0;
+    snprintf(err, err_size, "it is finished, but could not be moved out of %s", work);
+    return -1;
+}
+
+int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *err, size_t err_size)
+{
+    char made[1000] = "";
+    if (!file_exists(ENTITLEMENTS)) { snprintf(err, err_size, "the console has no list of them"); return -1; }
+    mkdirs(dlc);
+    const char *args[] = { "owned", dlc, ENTITLEMENTS, title_id };
+    owned_count = 0;
+    if (run(args, 4, step, made, sizeof(made), err, err_size) != 0) return -1;
+    return (int)owned_count;
+}
+
+static void dlc_package(const char *dest, const char *name, char *out, size_t out_size)
+{
+    snprintf(out, out_size, "%s/%.*s.pkg", dest, (int)strlen(name) - 3, name);      /* without its "-ac" */
+}
+
+int fpkg_dlc_there(const char *dlc, const char *name)
+{
+    char p[1100];
+    dlc_package(dlc, name, p, sizeof(p));
+    return file_exists(p);
+}
+
+int fpkg_dlc(const char *dest, const char *title_id, const char *name, const char *dlc,
+             gpudec_step_t step, char *err, size_t err_size)
+{
+    char work[512], loose[700], part[700], mount[400];
+    fpkg_work_dir(dest, title_id, work, sizeof(work));
+    snprintf(loose, sizeof(loose), "%s/%s", work, name);
+    snprintf(part, sizeof(part), "%s/dlc.part", work);
+    snprintf(mount, sizeof(mount), SANDBOX_PATH "/%s", name);
+    mkdirs(loose);
+    mkdirs(dlc);
+    dump_dlc_metadata(title_id, name, loose);
+    const char *args[] = { "addon", part, dlc, mount, loose };
+    const int rc = run(args, 5, step, NULL, 0, err, err_size);
+    unlink(part);
+    dump_remove_tree(loose);
+    rmdir(work);        /* stays when a game's package is in it */
+    return rc;
 }
 
 int fpkg_discard(const char *dest, const char *title_id)

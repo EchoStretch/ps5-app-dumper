@@ -563,6 +563,16 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
               <button type="button" data-v="1">fPKG</button>
             </div>
           </div>
+          <div class="row" id="row-apart">
+            <div class="txt">
+              <div class="label">PS4 update</div>
+              <div class="hint">Merged into the package, or one of its own. That one only goes over the game's package it was made with.</div>
+            </div>
+            <div class="seg" id="c-apart" role="group" aria-label="PS4 update">
+              <button type="button" data-v="0">Merged</button>
+              <button type="button" data-v="1">Separate</button>
+            </div>
+          </div>
           <div class="row" id="row-split">
             <div class="txt">
               <div class="label">PS4 split mode</div>
@@ -581,7 +591,7 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
             <div class="row">
               <div class="txt">
                 <div class="label">Create FSELF files</div>
-                <div class="hint">Re-sign decrypted executables</div>
+                <div class="hint" id="fself-hint">Re-sign decrypted executables</div>
               </div>
               <label class="sw"><input type="checkbox" id="c-fself"><span></span></label>
             </div>
@@ -1728,8 +1738,12 @@ function applyConfig(c){
   Array.prototype.forEach.call($("c-fpkg").querySelectorAll("button"), function(b){
     b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4Fpkg ? 1 : 0)));
   });
+  Array.prototype.forEach.call($("c-apart").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4UpdateApart ? 1 : 0)));
+  });
+  $("fself-hint").textContent = c.ps4Fpkg ? "Re-sign decrypted executables. A PS4 package always has them signed." : "Re-sign decrypted executables";
   $("fpkg-hint").textContent = !c.ps4Fpkg ? "A folder, or a package to install"
-    : c.enableDecrypter ? "One package with the update merged in, about as large as the installed game. DLC stay folders."
+    : c.enableDecrypter ? "About as large as the installed game. DLC you own get packages of their own, in a folder with it. Signed (FSELF), ready to install."
     : "Needs \u201cDecrypt executables\u201d";
 
   var on = !!c.enableBackport;
@@ -1754,7 +1768,9 @@ function collectConfig(){
     if(b.getAttribute("aria-pressed") === "true") split = Number(b.getAttribute("data-v"));
   });
   var fpkg = $("c-fpkg").querySelector('[aria-pressed="true"]');
+  var apart = $("c-apart").querySelector('[aria-pressed="true"]');
   return {
+    ps4UpdateApart:  apart && apart.getAttribute("data-v") === "1" ? 1 : 0,
     ps4Fpkg:         fpkg && fpkg.getAttribute("data-v") === "1" ? 1 : 0,
     enableDecrypter: $("c-decrypt").checked ? 1 : 0,
     enableLogging:   $("c-logging").checked ? 1 : 0,
@@ -1800,7 +1816,7 @@ function wireSettings(){
   $("c-subdir").addEventListener("change", saveConfig);
   $("c-subdir-console").addEventListener("change", saveConfig);
   $("c-qdelay").addEventListener("change", saveConfig);
-  ["c-split", "c-fpkg"].forEach(function(id){
+  ["c-split", "c-fpkg", "c-apart"].forEach(function(id){
     var all = $(id).querySelectorAll("button");
     Array.prototype.forEach.call(all, function(b){
       b.addEventListener("click", function(){
@@ -1864,6 +1880,7 @@ function updatePlatformOptions(){
 
   /* PS4-only: split layout + PS4 SDK target. PS5-only: PS5 SDK target. */
   $("row-fpkg").hidden  = !p.ps4;
+  $("row-apart").hidden = !p.ps4 || !(state.config && state.config.ps4Fpkg);
   $("row-split").hidden = !p.ps4 || !!(state.config && state.config.ps4Fpkg);
   $("row-bp4").hidden   = !p.ps4;
   $("row-bp5").hidden   = !p.ps5;

@@ -19,6 +19,9 @@ along with this program; see the file COPYING. If not, see
 
 /* Copies one mounted DLC (a pfsmnt -ac folder) next to the app's dump,
    under its content id, and leaves an info file with it. Returns 0. */
+/* What a DLC's mount lacks: the sce_sys of its installed package and its icon. */
+void dump_dlc_metadata(const char *title_id, const char *dlc_name, const char *dst);
+
 int dump_dlc_folder(const char *sandbox, const char *name, const char *title_id, const char *dest);
 
 /* returned when files are missing on the console and it is not known which */

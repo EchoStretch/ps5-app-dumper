@@ -252,8 +252,12 @@ int dump_ps5_ppsa_app(
 
 /* The mounted DLC's sce_sys holds little more than pfs-version.dat; param.json
    and the rest come out of the installed ac.pkg, the icon out of appmeta. */
-static void dump_dlc_metadata(const char *title_id, const char *dlc_name, int label_len, const char *label, const char *dst)
+void dump_dlc_metadata(const char *title_id, const char *dlc_name, const char *dst)
 {
+    /* the label between _00- and -ac is what the content is called */
+    const char *label = strstr(dlc_name, "_00-");
+    label = label ? label + 4 : dlc_name;
+    const int label_len = (int)strlen(label) - 3;
     static const char *pkg_paths[] = {
         "/user/addcont/%s/%.*s/ac.pkg",
         "/mnt/ext1/user/addcont/%s/%.*s/ac.pkg",
@@ -314,7 +318,7 @@ int dump_dlc_folder(const char *sandbox, const char *name, const char *title_id,
     label = label ? label + 4 : name;
     int label_len = (int)strlen(label) - 3;
 
-    dump_dlc_metadata(title_id, name, label_len, label, dst);
+    dump_dlc_metadata(title_id, name, dst);
     if (abort_requested()) return -1;
     char info[1100];
     snprintf(info, sizeof(info), "%s/%s.dump-info.json", dest, name);

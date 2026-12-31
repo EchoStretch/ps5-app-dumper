@@ -57,6 +57,7 @@ typedef struct {
     dumper_config_t cfg;
     int             resume;         /* only decrypt what is still missing */
     char            folders[DUMP_FOLDERS_MAX][64];  /* of the dump that is resumed */
+    int             dlc_fpkg;       /* a DLC becomes a package too */
     int             remove_first;   /* something of this title is in the way */
     int             dlc_only;       /* the DLC alone, the game stays as it is */
     uint32_t        dlc_pick;       /* bit i: app.dlc[i] was picked; 0 = all  */
@@ -139,15 +140,44 @@ static int dlc_dumped(const char *dest, const char *name)
     return dump_info_string(dest, name, "state", state, sizeof(state)) == 0 && strcmp(state, "done") == 0;
 }
 
+/* One mounted DLC, as a package if that is wanted and works out, else a folder. */
+static int dump_dlc(const job_request_t *req, const char *name, const char *dlc)
+{
+    char why[240] = "";
+    if (req->dlc_fpkg) {
+        write_log(g_log_path, "DLC: packing %s", name);
+        if (fpkg_dlc(req->out, req->app.title_id, name, dlc, set_step, why, sizeof(why)) == 0) return 0;
+        if (abort_requested()) return -1;
+        write_log(g_log_path, "DLC: no package of %s (%s), it is dumped as a folder", name, why);
+        pthread_mutex_lock(&g_mtx);
+        g_status.step = 0;
+        pthread_mutex_unlock(&g_mtx);
+        set_stage("Dumping DLC");
+    }
+    return dump_dlc_folder(SANDBOX_PATH, name, req->app.title_id, req->out);
+}
+
+/* The DLC that only unlock something, which nothing is mounted for. */
+static int dump_owned_dlc(const job_request_t *req, const char *dlc)
+{
+    char why[240] = "";
+    if (!req->dlc_fpkg) return 0;
+    const int n = fpkg_owned(dlc, req->app.title_id, set_step, why, sizeof(why));
+    if (n < 0) write_log(g_log_path, "DLC: those without files are left out, %s", why);
+    return n > 0 ? n : 0;
+}
+
 static void worker_dlc_only(job_request_t *req)
 {
+    char dlc[1000] = "";
+    if (req->dlc_fpkg) fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 0, dlc, sizeof(dlc));
     int todo[DLC_MAX], n = 0, had = 0;
     uint64_t estimate = 0;
 
     set_stage("Measuring");
     for (int i = 0; i < req->app.dlc_count; i++) {
         if (req->dlc_pick && !(req->dlc_pick & (1u << i))) continue;
-        if (dlc_dumped(req->dest, req->app.dlc[i])) {
+        if (req->dlc_fpkg ? fpkg_dlc_there(dlc, req->app.dlc[i]) : dlc_dumped(req->dest, req->app.dlc[i])) {
             if (!req->dlc_pick) {
                 write_log(g_log_path, "DLC: %s is dumped already, left as it is", req->app.dlc[i]);
                 had++;
@@ -157,7 +187,7 @@ static void worker_dlc_only(job_request_t *req)
             char old[512];
             snprintf(old, sizeof(old), "%s/%s", req->dest, req->app.dlc[i]);
             write_log(g_log_path, "DLC: %s is dumped already and was picked - replacing it", req->app.dlc[i]);
-            dump_remove_tree(old);
+            if (!req->dlc_fpkg) dump_remove_tree(old);     /* a package is replaced by the new one */
         }
         char path[320];
         size_t bytes = 0;
@@ -189,10 +219,15 @@ static void worker_dlc_only(job_request_t *req)
     copy_start_time = time(NULL);
 
     int rc = 0;
+    if (req->dlc_fpkg) {
+        fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 1, dlc, sizeof(dlc));
+        if (!req->dlc_pick) dump_owned_dlc(req, dlc);
+    }
     set_stage("Dumping DLC");
     for (int k = 0; k < n && rc == 0 && !abort_requested(); k++)
-        rc = dump_dlc_folder(SANDBOX_PATH, req->app.dlc[todo[k]], req->app.title_id, req->dest);
+        rc = dump_dlc(req, req->app.dlc[todo[k]], dlc);
 
+    if (req->dlc_fpkg) fpkg_dlc_dir_drop(dlc);
     if (abort_requested()) {
         finish(JOB_ABORTED, "DLC dump stopped, the last one is incomplete");
         printf_notification("Dump stopped by user");
@@ -218,8 +253,8 @@ static void ps4_dump_dirs(const job_request_t *req, char *dump, char *patch, siz
    the package is there and checked. 0, or -1 with the job ended. */
 static int finish_package(job_request_t *req, const char *dump, const char *patch, const char *note)
 {
-    char made[600] = "", why[240] = "";
-    if (fpkg_finish(req->dest, req->out, dump, patch, set_step, made, sizeof(made), why, sizeof(why)) != 0) {
+    char made[1100] = "", why[240] = "";
+    if (fpkg_finish(req->dest, req->out, req->app.title_id, dump, patch, set_step, made, sizeof(made), why, sizeof(why)) != 0) {
         const int again = fpkg_begun(req->dest);
         if (abort_requested())
             finish(JOB_ABORTED, "Stopped, the package is unfinished%s", again ? ". Start the dump again to resume" : "");
@@ -500,16 +535,20 @@ static void *worker(void *arg)
     /* the DLC mounted with the title go next to it, each as a folder of its own */
     if (!req->cfg.dump_dlc && req->app.dlc_count)
         write_log(g_log_path, "DLC: %d mounted, left out (dump_dlc = 0)", req->app.dlc_count);
+    char waiting[600];
+    fpkg_dlc_waiting(req->dest, waiting, sizeof(waiting));
+    if (req->cfg.dump_dlc && rc == 0 && !abort_requested()) dump_owned_dlc(req, waiting);
     for (int i = 0; req->cfg.dump_dlc && rc == 0 && !abort_requested() && i < req->app.dlc_count; i++) {
         set_stage("Dumping DLC");
-        rc = dump_dlc_folder(SANDBOX_PATH, req->app.dlc[i], req->app.title_id, req->out);
+        rc = dump_dlc(req, req->app.dlc[i], waiting);
     }
 
     char dump[1024] = "", patch[1024] = "", pack_why[240] = "";
     if (req->app.is_ps4) ps4_dump_dirs(req, dump, patch, sizeof(dump));
     else                 snprintf(dump, sizeof(dump), "%s/%s%s", req->dest, req->app.dir, g_folder_suffix);
     if (req->cfg.ps4_fpkg && rc == 0 && !abort_requested() && !copy_stalled && !copy_failed_count &&
-        fpkg_begin(req->dest, req->app.dir, dump, req->app.patch_dir, patch, set_step, pack_why, sizeof(pack_why)) != 0)
+        fpkg_begin(req->dest, req->app.dir, dump, req->app.patch_dir, patch, req->cfg.ps4_update_apart,
+                   set_step, pack_why, sizeof(pack_why)) != 0)
         rc = -1;
 
     /* Last of all, as the game gets closed for it. */
@@ -712,13 +751,15 @@ static int job_start_ex(const char *app_dir, const char *mount,
     req->dlc_only = dlc_only;
     req->started = time(NULL);
     job_dest_path(mount, cfg, req->out, sizeof(req->out));
-    fpkg_settings(&req->cfg, app.is_ps4 && !dlc_only);
+    fpkg_settings(&req->cfg, app.is_ps4);
+    req->dlc_fpkg = req->cfg.ps4_fpkg;
+    if (dlc_only) req->cfg.ps4_fpkg = 0;    /* nothing of the game itself is packed */
     cfg = &req->cfg;
     if (cfg->ps4_fpkg && !cfg->enable_decrypter) {
         free(req);
         FAIL("a package needs decrypted executables - switch on Decrypt executables, or choose folders as PS4 output");
     }
-    if (cfg->ps4_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
+    if (req->dlc_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
         free(req);
         FAIL("a package cannot be written to a network share - pick a drive, or choose folders as PS4 output");
     }

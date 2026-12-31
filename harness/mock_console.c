@@ -327,6 +327,7 @@ int dump_ps4_cusa_app(const char *s, const char *dir, const char *patch, const c
                       int a, int b, int c)
 { (void)s; (void)patch; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 
+void dump_dlc_metadata(const char *title_id, const char *dlc_name, const char *dst) { (void)title_id; (void)dlc_name; (void)dst; }
 int dump_dlc_folder(const char *s, const char *name, const char *title_id, const char *dest)
 {
     (void)s; char p[512];

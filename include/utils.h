@@ -87,6 +87,7 @@ typedef struct {
     int  enable_logging;
     int  split;                /* 0-3, PS4 only */
     int  ps4_fpkg;             /* 1 -> a PS4 game becomes a package, not a folder */
+    int  ps4_update_apart;     /* 1 -> with ps4_fpkg: the update is a package of its own */
     int  enable_webui;         /* 1 -> serve the web UI instead of dumping right away */
     int  web_port;
     int  auto_start;           /* 1 -> legacy behaviour: dump the running app and exit */

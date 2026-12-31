@@ -51,14 +51,40 @@ int fpkg_begun(const char *work);
 uint64_t fpkg_installed_size(const char *title_id);
 
 /* Packs the running game into work. patch_dir "" when there is no update; dump
-   and patch are the folders below work. 0, or -1 and why. */
-int fpkg_begin(const char *work, const char *app_dir, const char *dump, const char *patch_dir, const char *patch,
+   and patch are the folders below work. apart: the update gets a package of its
+   own instead of going into the game's. 0, or -1 and why. */
+int fpkg_begin(const char *work, const char *app_dir, const char *dump, const char *patch_dir, const char *patch, int apart,
                gpudec_step_t step, char *err, size_t err_size);
 
-/* Adds the decrypted executables, checks the package and moves it to dest. Its
-   path goes to out. */
-int fpkg_finish(const char *work, const char *dest, const char *dump, const char *patch,
+/* Adds the decrypted executables, checks the package and moves it to dest, with
+   the DLC that wait for it. Its path goes to out. */
+int fpkg_finish(const char *work, const char *dest, const char *title_id, const char *dump, const char *patch,
                 gpudec_step_t step, char *out, size_t out_size, char *err, size_t err_size);
+
+/* Where things go: the package alone is dest/[Title]-[CUSA01234].pkg. With DLC
+   or an update of its own there is a folder of that name with the package in it
+   and DLC/ and Updates/ beside it. */
+
+/* The DLC folder of a game that is dumped already, or is going to be, below
+   dest. With make it is there afterwards, and a package that was alone has
+   moved into the game's folder. */
+void fpkg_dlc_dir(const char *dest, const char *title_id, const char *title, int make, char *out, size_t out_size);
+/* The one a package under way collects its DLC in, below its working folder. */
+void fpkg_dlc_waiting(const char *work, char *out, size_t out_size);
+/* Removes a DLC folder, and the game's, that nothing was put into. */
+void fpkg_dlc_dir_drop(const char *dlc);
+
+/* 1 when the package of this DLC (its folder below pfsmnt) is in dlc. */
+int fpkg_dlc_there(const char *dlc, const char *name);
+
+/* Packs a mounted DLC of a PS4 game into dlc, "<content id>.pkg". 0, or -1 and
+   why; nothing is left in dlc then. */
+int fpkg_dlc(const char *dest, const char *title_id, const char *name, const char *dlc,
+             gpudec_step_t step, char *err, size_t err_size);
+
+/* Makes the packages of the DLC that hold no files and only unlock what the
+   game has: those the console's account owns. Returns how many, -1 and why. */
+int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *err, size_t err_size);
 
 /* Removes the working folder and nothing else. 0 when it is gone. */
 int fpkg_discard(const char *dest, const char *title_id);
