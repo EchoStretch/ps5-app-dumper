@@ -62,39 +62,8 @@ int gpudec_partial(void) { return 0; }
 const char *get_app_data_path(void) { return ""; }
 int playgo_skip(const char *path) { return 0; }
 
-static void ascii(const char *title, const char *plain, const char *suffix)
-{
-    char got[512], tail[64];
-    title_ascii(title, got, sizeof(got));
-    dump_title_suffix(title, tail, sizeof(tail));
-    if (strcmp(got, plain) || strcmp(tail, suffix)) {
-        failed = 1;
-        printf("FAIL %s: \"%s\" and \"%s\", expected \"%s\" and \"%s\"\n", title, got, tail, plain, suffix);
-    }
-}
-
 int main(void)
 {
-    /* the packer's test titles_in_ascii has the same */
-    ascii("FINAL FANTASY Ⅻ THE ZODIAC AGE", "FINAL FANTASY XII THE ZODIAC AGE", "_FINAL_FANTASY_XII_THE_ZODIAC_AGE");
-    ascii("ⅷ", "viii", "_viii");
-    ascii("Pokémon™ Ünï", "Pokemon Uni", "_Pokemon_Uni");
-    ascii("ASTRO’s “Bot”", "ASTRO's \"Bot\"", "_ASTRO's_Bot");
-    ascii("A – B…", "A - B...", "_A_-_B");
-    ascii("ＡＢ１：", "AB1:", "_AB1");
-    ascii("Eden² ½", "Eden2 1-2", "_Eden2_1-2");
-    ascii("Æon Straße Łódź", "AEon Strasse Lodz", "_AEon_Strasse_Lodz");
-    ascii("Tales★Star", "Tales Star", "_Tales_Star");
-    ascii("ゼルダ Ⅱ", "", "");
-    ascii("428", "428", "_428");
-    ascii("Broken \xE2\x85", "Broken   ", "_Broken");
-
-    /* accented letters */
-    ascii("ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöøùúûüýÿ",
-          "AAAAAACEEEEIIIINOOOOOOUUUUYaaaaaaceeeeiiiinoooooouuuuyy", "_AAAAAACEEEEIIIINOOOOOOUUUUYaaaaaaceeeeii");
-    ascii("ĀāĆćČčĎďĒēĚěĞğĪīİŁłŃńŇňŌōŐőŘřŚśŞşŠšŤťŪūŮůŰűŴŵŶŷŸŹźŻżŽžſ",
-          "AaCcCcDdEeEeGgIiILlNnNnOoOoRrSsSsSsTtUuUuUuWwYyYZzZzZzs", "_AaCcCcDdEeEeGgIiILlNnNnOoOoRrSsSsSsTtUuU");
-
     /* separate: 100 + 7 of the game, 30 of the update */
     put("s/CUSA00001-app0/eboot.bin", 100);
     put("s/CUSA00001-app0/data/deep/a.bin", 7);

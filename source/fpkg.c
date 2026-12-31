@@ -104,17 +104,16 @@ static int package_there(const char *dest, const char *title_id)
    left out. */
 static void game_name(const char *title, const char *title_id, char *out, size_t out_size)
 {
-    char t[81], plain[512];
+    char t[128];
     size_t n = 0;
-    title_ascii(title, plain, sizeof(plain));
-    const char *c = plain;
-    while (*c == ' ' || *c == '.') c++;
-    for (; *c && n < sizeof(t) - 1; c++) {
-        if (*c < 0x20 || *c == 0x7F || strchr("<>:\"/\\|?*", *c)) continue;
-        if (*c == ' ' && (!n || t[n - 1] == ' ')) continue;
-        t[n++] = *c;
+    for (const unsigned char *c = (const unsigned char *)title; *c && n < sizeof(t) - 5; ) {
+        if (c[0] == 0xE2 && c[1] == 0x84 && c[2] == 0xA2) { c += 3; continue; }                /* TM */
+        if (c[0] == 0xC2 && (c[1] == 0xAE || c[1] == 0xA9)) { c += 2; continue; }              /* (R), (C) */
+        if (*c < 0x20 || strchr("<>:\"/\\|?*", *c)) { c++; continue; }
+        if (*c == ' ' && (!n || t[n - 1] == ' ')) { c++; continue; }
+        t[n++] = (char)*c++;
     }
-    while (n && (t[n - 1] == ' ' || t[n - 1] == '.')) n--;
+    while (n && ((t[n - 1] & 0xC0) == 0x80 ? 0 : t[n - 1] == ' ' || t[n - 1] == '.')) n--;
     t[n] = '\0';
     if (n) snprintf(out, out_size, "[%s]-[%s]", t, title_id);
     else   snprintf(out, out_size, "[%s]", title_id);
@@ -185,21 +184,6 @@ static void drop_old_updates(const char *dir, const char *title_id)
     rmdir(updates);
 }
 
-/* A package that is replaced may have another name, from an older version or
-   another title: its folder and it get the new one, so there are not two. */
-static void take_new_name(const char *dest, const char *title_id, const char *made)
-{
-    char stem[300], old[700], to[1100], dir[700];
-    const char *name = strrchr(made, '/') + 1;
-    snprintf(stem, sizeof(stem), "%.*s", (int)strlen(name) - 4, name);
-    snprintf(dir, sizeof(dir), "%s/%s", dest, stem);
-    if (!dir_exists(dir) && find_named(dest, title_id, "", 1, old, sizeof(old))) rename(old, dir);
-    snprintf(to, sizeof(to), "%s/%s", dir, name);
-    if (!file_exists(to) && find_named(dir, title_id, ".pkg", 0, old, sizeof(old))) rename(old, to);
-    snprintf(to, sizeof(to), "%s/%s", dest, name);
-    if (!file_exists(to) && find_named(dest, title_id, ".pkg", 0, old, sizeof(old))) rename(old, to);
-}
-
 /* Everything is finished: from the working folder to dest, in a folder of the
    game's when something goes beside its package. made is where that is. */
 static int place(const char *work, const char *dest, const char *title_id, char *made, size_t made_size)
@@ -211,7 +195,6 @@ static int place(const char *work, const char *dest, const char *title_id, char 
         snprintf(from[k], sizeof(from[k]), "%s/%s", work, beside[k]);
         any |= any_file(from[k]);
     }
-    take_new_name(dest, title_id, made);
     snprintf(to, sizeof(to), "%s%s", dest, strrchr(made, '/'));
     if (rename(made, to) != 0) {
         write_log(g_log_path, "Package: %s could not be moved to %s, errno %d", made, to, errno);

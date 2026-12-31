@@ -70,11 +70,6 @@ typedef struct {
    is left of the title. */
 void dump_title_suffix(const char *title, char *out, size_t out_size);
 
-/* The title in plain ASCII, for file names: "FINAL FANTASY \xE2\x85\xAB" is
-   "FINAL FANTASY XII", accents go. Empty when most of its letters have no such
-   form. As ascii_title() of the packer. */
-void title_ascii(const char *title, char *out, size_t out_size);
-
 /* "PPSA01234-app0" for "PPSA01234-app0_ASTROs_PLAYROOM" and for itself.
    -1 for anything that is not a game dump folder's name (DLC included). */
 int dump_plain_name(const char *folder, char *out, size_t out_size);
