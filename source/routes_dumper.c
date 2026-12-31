@@ -23,6 +23,7 @@ along with this program; see the file COPYING. If not, see
 #include <string.h>
 #include <pthread.h>
 
+#include "dlc_mount.h"
 #include "routes.h"
 #include "app_scan.h"
 #include "app_launch.h"
@@ -169,7 +170,7 @@ static void handle_devices(whb_req_t *req)
         if (title_playgo_status(apps[i].title_id, &pg) != 0) memset(&pg, 0, sizeof(pg));
         sb_puts(&sb, ",\"dlc\":[");
         for (int k = 0; k < apps[i].dlc_count; k++) { if (k) sb_puts(&sb, ","); sb_json_str(&sb, apps[i].dlc[k]); }
-        sb_puts(&sb, "]");
+        sb_puts(&sb, apps[i].dlc_over ? "],\"dlcOver\":true" : "]");
         sb_printf(&sb, ",\"isPs4\":%s,\"hasIcon\":%s,\"media\":\"%s\",\"discIn\":%s,\"installed\":%d,\"installing\":%s,\"chunks\":[%d,%d,%d]}",
                   apps[i].is_ps4 ? "true" : "false",
                   apps[i].has_icon ? "true" : "false",
@@ -282,15 +283,20 @@ static void handle_dump(whb_req_t *req)
 
     char err[160] = {0};
     /* only=dlc: the DLC mounted with the title, next to a dump made before;
-       d0, d1, ... pick some of them by their pfsmnt names (one a parameter:
-       a name alone may take half of what a value holds) */
+       d0, d1, ... pick some of them by their labels, several in each with
+       dots between (a request holds 40 parameters and 4 KB, not a name each) */
     const char *only = whb_param(req, "only", "");
     const char *names[DLC_MAX];
+    char lists[32][WHB_PARAM_MAX];
     int picked = 0;
-    for (; picked < DLC_MAX; picked++) {
+    for (int i = 0; i < 32; i++) {
         char key[8];
-        snprintf(key, sizeof(key), "d%d", picked);
-        if (!(names[picked] = whb_param(req, key, NULL))) break;
+        snprintf(key, sizeof(key), "d%d", i);
+        const char *list = whb_param(req, key, NULL);
+        if (!list) break;
+        snprintf(lists[i], sizeof(lists[i]), "%s", list);
+        picked = dlc_split_picks(lists[i], names, picked, DLC_MAX);
+        if (picked < 0) { whb_send_error(req, 400, "too many DLC picked"); return; }
     }
     int rc = strcmp(only, "dlc") == 0
            ? job_start_dlc(app, target, &cfg, names, picked, err, sizeof(err))

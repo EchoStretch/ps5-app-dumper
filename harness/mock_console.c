@@ -106,6 +106,13 @@ static void fill_app(app_entry_t *a, int i)
         a->dlc_count = 2;
         snprintf(a->dlc[0], sizeof(a->dlc[0]), "UP9000-PPSA01234_00-ASTRODLC01000000-ac");
         snprintf(a->dlc[1], sizeof(a->dlc[1]), "UP9000-PPSA01234_00-ASTROBGM00000000-ac");
+        /* HARNESS_DLC=<n>: that many instead */
+        const int more = getenv("HARNESS_DLC") ? atoi(getenv("HARNESS_DLC")) : 0;
+        for (int i = 0; i < more; i++) {
+            if (i >= DLC_MAX) { a->dlc_over = 1; break; }
+            snprintf(a->dlc[i], sizeof(a->dlc[i]), "UP9000-PPSA01234_00-ASTRODLC%08d-ac", i);
+            a->dlc_count = i + 1;
+        }
     }
     a->on_disc = title_on_disc(LIB[i].id);
     a->is_disc = LIB[i].disc;
@@ -383,6 +390,7 @@ int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t n)
 }
 
 uint64_t dump_room;
+void ps5_copy_appmeta(const char *id, const char *dst, const char *log) { (void)id; (void)dst; (void)log; }
 int dump_ps5_ppsa_app(const char *s, const char *dir, const char *dest, int a, int b, int c)
 { (void)s; (void)a; (void)b; (void)c; return fake_dump(dir, dest); }
 

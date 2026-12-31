@@ -17,4 +17,11 @@ int dlc_name_fits(const char *name, const char *mark);
      name alone does not tell they belong to it; that place does. */
 const char *dlc_of_mount(const char *title_id, const char *from, const char *on);
 
+/* 1 when pick, a DLC's folder name or only its label, means the DLC name. */
+int dlc_is_picked(const char *name, const char *pick);
+
+/* Adds what text lists, separated by dots, to the count there are in out; text
+   is cut up for it. The new count, or -1 when it is more than max. */
+int dlc_split_picks(char *text, const char **out, int count, int max);
+
 #endif /* DLC_MOUNT_H */

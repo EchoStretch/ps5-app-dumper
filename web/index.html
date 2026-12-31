@@ -839,7 +839,7 @@ function dlcTag(a){
   return '<span class="tag pkg"' + (on ? "" : ' style="opacity:.5;text-decoration:line-through"') + ' title="' + esc(a.dlc.join(", ")) +
          (on ? ' - dumped along, each as a folder of its own' : ' - not dumped: DLC are switched off under Settings') +
          (more > 0 ? ". " + more + " more installed unlock what is in the game already - they are not mounted and stay on this console" : "") +
-         '">+' + n + ' DLC</span>';
+         (a.dlcOver ? ". There are even more, which are LEFT OUT" : "") + '">+' + n + (a.dlcOver ? " DLC, not all" : " DLC") + '</span>';
 }
 /* The DLC installed for a title, mounted or not. Most only unlock what the
    game has already: the console never mounts them, so there is nothing to
@@ -1039,7 +1039,8 @@ function startDlcDump(btn, dir, names){
   if(whb.busy){ toast("A dump is running already.", "bad"); return; }
   if(!state.target){ toast("Select a destination drive first.", "bad"); return; }
   var request = {app: dir, target: state.target, only: "dlc"};
-  (names || []).forEach(function(n, i){ request["d" + i] = n; });
+  /* ten labels a parameter: the server takes neither one each nor long values */
+  for(var i = 0; names && i < names.length; i += 10) request["d" + i / 10] = names.slice(i, i + 10).map(dlcLabel).join(".");
   btn.disabled = true;
   post("/api/dump", request).then(function(d){
     whb.busy = true;

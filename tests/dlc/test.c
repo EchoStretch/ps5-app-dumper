@@ -60,6 +60,28 @@ int main(void)
     check("CUSA05283", "/mnt/sandbox/pfsmnt/EP0002-CUSA05282_00-CODIWTHEDLC10001-ac", "/mnt/sandbox/CUSA05283_000/temp0", NULL);
     check("CUSA05283", "/mnt/sandbox/pfsmnt/x/EP0002-CUSA05282_00-CODIWTHEDLC10001-ac", "/mnt/sandbox/CUSA05283_000/addcont0", NULL);
 
+    /* what the page picks: labels, ten a list, or a whole name */
+    const char *name = "UP0031-CUSA03133_00-DLC0000000000125-ac", *got[130];
+    static const struct { const char *pick; int is; } picks[] = {
+        {"DLC0000000000125", 1}, {"UP0031-CUSA03133_00-DLC0000000000125-ac", 1},
+        {"DLC000000000012", 0}, {"DLC0000000000126", 0}, {"", 0}, {"125", 0},
+    };
+    for (size_t k = 0; k < sizeof(picks) / sizeof(picks[0]); k++)
+        if (dlc_is_picked(name, picks[k].pick) != picks[k].is) { printf("FAIL pick \"%s\"\n", picks[k].pick); failed++; }
+    char lists[13][192];
+    int n = 0;
+    for (int l = 0; l < 13; l++) {
+        size_t at = 0;
+        lists[l][0] = '\0';
+        for (int k = l * 10; k < l * 10 + 10 && k < 128; k++)
+            at += (size_t)snprintf(lists[l] + at, sizeof(lists[l]) - at, "%sDLC%013d", k % 10 ? "." : "", k);
+        n = dlc_split_picks(lists[l], got, n, 128);
+    }
+    if (n != 128 || strcmp(got[0], "DLC0000000000000") || strcmp(got[127], "DLC0000000000127")) { printf("FAIL 128 picks: %d\n", n); failed++; }
+    char one[] = "A", odd[] = ".A..B.";
+    if (dlc_split_picks(one, got, 128, 128) != -1) { puts("FAIL one pick too many"); failed++; }
+    if (dlc_split_picks(odd, got, 0, 128) != 2 || strcmp(got[1], "B")) { puts("FAIL odd dots"); failed++; }
+
     printf(failed ? "%d failed\n" : "all good\n", failed);
     return failed != 0;
 }

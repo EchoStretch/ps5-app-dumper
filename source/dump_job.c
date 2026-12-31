@@ -25,6 +25,7 @@ along with this program; see the file COPYING. If not, see
 #include <sys/param.h>
 #include <sys/mount.h>
 
+#include "dlc_mount.h"
 #include "dump_job.h"
 #include "dump_library.h"
 #include "app_scan.h"
@@ -61,7 +62,8 @@ typedef struct {
     int             dlc_fpkg;       /* a DLC becomes a package too */
     int             remove_first;   /* something of this title is in the way */
     int             dlc_only;       /* the DLC alone, the game stays as it is */
-    uint32_t        dlc_pick;       /* bit i: app.dlc[i] was picked; 0 = all  */
+    int             picked;         /* only the DLC in dlc_pick, not all of them */
+    char            dlc_pick[DLC_MAX];  /* 1: app.dlc[i] was picked */
     time_t          started;
 } job_request_t;
 
@@ -172,8 +174,16 @@ static int dump_owned_dlc(const job_request_t *req, const char *dlc)
     return n > 0 ? n : 0;
 }
 
+static void dlc_over_said(const job_request_t *req)
+{
+    if (!req->app.dlc_over) return;
+    write_log(g_log_path, "WARNING: %s has more than %d DLC mounted, the others are LEFT OUT", req->app.title_id, DLC_MAX);
+    printf_notification("More than %d DLC: the others are left out", DLC_MAX);
+}
+
 static void worker_dlc_only(job_request_t *req)
 {
+    dlc_over_said(req);
     char dlc[1000] = "";
     if (req->dlc_fpkg) fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 0, dlc, sizeof(dlc));
     int todo[DLC_MAX], n = 0, had = 0;
@@ -181,9 +191,9 @@ static void worker_dlc_only(job_request_t *req)
 
     set_stage("Measuring");
     for (int i = 0; i < req->app.dlc_count; i++) {
-        if (req->dlc_pick && !(req->dlc_pick & (1u << i))) continue;
+        if (req->picked && !req->dlc_pick[i]) continue;
         if (req->dlc_fpkg ? fpkg_dlc_there(dlc, req->app.dlc[i]) : dlc_dumped(req->dest, req->app.dlc[i])) {
-            if (!req->dlc_pick) {
+            if (!req->picked) {
                 write_log(g_log_path, "DLC: %s is dumped already, left as it is", req->app.dlc[i]);
                 had++;
                 continue;
@@ -226,7 +236,7 @@ static void worker_dlc_only(job_request_t *req)
     int rc = 0;
     if (req->dlc_fpkg) {
         fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 1, dlc, sizeof(dlc));
-        if (!req->dlc_pick) dump_owned_dlc(req, dlc);
+        if (!req->picked) dump_owned_dlc(req, dlc);
     }
     set_stage("Dumping DLC");
     for (int k = 0; k < n && rc == 0 && !abort_requested(); k++)
@@ -564,6 +574,7 @@ static void *worker(void *arg)
         write_log(g_log_path, "DLC: %d mounted, left out (dump_dlc = 0)", req->app.dlc_count);
     char waiting[600];
     fpkg_dlc_waiting(req->dest, waiting, sizeof(waiting));
+    if (req->cfg.dump_dlc) dlc_over_said(req);
     if (req->cfg.dump_dlc && rc == 0 && !abort_requested()) dump_owned_dlc(req, waiting);
     for (int i = 0; req->cfg.dump_dlc && rc == 0 && !abort_requested() && i < req->app.dlc_count; i++) {
         set_stage("Dumping DLC");
@@ -802,12 +813,12 @@ static int job_start_ex(const char *app_dir, const char *mount,
     }
     for (int k = 0; k < count; k++) {
         int i = 0;
-        while (i < app.dlc_count && strcmp(app.dlc[i], names[k]) != 0) i++;
+        while (i < app.dlc_count && !dlc_is_picked(app.dlc[i], names[k])) i++;
         if (i == app.dlc_count) {
             free(req);
             FAIL("a picked DLC is not mounted any more - start the game again");
         }
-        req->dlc_pick |= 1u << i;
+        req->picked = req->dlc_pick[i] = 1;
     }
 
     /* the game's dump is none of a DLC-only job's business */

@@ -6,9 +6,32 @@
 int dlc_name_fits(const char *name, const char *mark)
 {
     size_t len = strlen(name);
-    if (len < 20 || len >= 96) return 0;
+    if (len < 20 || len >= DLC_NAME_MAX) return 0;
     if (!strstr(name, mark)) return 0;
     return strcmp(name + len - 3, "-ac") == 0;
+}
+
+int dlc_is_picked(const char *name, const char *pick)
+{
+    if (!strcmp(name, pick)) return 1;
+    const char *label = strstr(name, "_00-");
+    const size_t len = strlen(pick);
+    return label && len && !strncmp(label + 4, pick, len) && !strcmp(label + 4 + len, "-ac");
+}
+
+int dlc_split_picks(char *text, const char **out, int count, int max)
+{
+    for (char *p = text; *p; ) {
+        char *dot = strchr(p, '.');
+        if (dot) *dot = '\0';
+        if (*p) {
+            if (count >= max) return -1;
+            out[count++] = p;
+        }
+        if (!dot) break;
+        p = dot + 1;
+    }
+    return count;
 }
 
 /* The part of path below pfsmnt, when path is a folder right there. */

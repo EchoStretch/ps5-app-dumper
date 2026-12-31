@@ -315,7 +315,7 @@ static void dlc_add(app_entry_t *app, const char *name)
 {
     for (int i = 0; i < app->dlc_count; i++)
         if (strcmp(app->dlc[i], name) == 0) return;
-    if (app->dlc_count >= (int)(sizeof(app->dlc) / sizeof(app->dlc[0]))) return;
+    if (app->dlc_count >= DLC_MAX) { app->dlc_over = 1; return; }
     snprintf(app->dlc[app->dlc_count++], sizeof(app->dlc[0]), "%s", name);
 }
 
@@ -325,7 +325,7 @@ static void dlc_add(app_entry_t *app, const char *name)
    table, and only the table tells the DLC that carry another title id. */
 static void app_find_dlc(app_entry_t *app)
 {
-    app->dlc_count = 0;
+    app->dlc_count = app->dlc_over = 0;
 
     char mark[24];
     snprintf(mark, sizeof(mark), "-%s_00-", app->title_id);
