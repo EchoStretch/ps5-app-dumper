@@ -52,7 +52,7 @@ Before a dump starts, single or queued, its size is compared with the free space
         Updates/[Game]-[CUSA01234]-[v01.01].pkg
         DLC/UP0000-CUSA01234_00-SOMEDLC000000000.pkg
 
-A game with neither is just the `.pkg`. Good to know:
+A game with neither is just the `.pkg`. The names are plain ASCII: `Ⅻ` becomes `XII`, and a title without Latin letters is left out. Good to know:
 
 * **Updates:** a PS4 update is merged into the game's package, or one of its own with *PS4 update* on **Separate**. That one only goes over the game package from the same dump, so keep the two together. A PS5 update is always merged: the console does not keep it apart.
 * **DLC** become packages too. One that cannot be packed, with an encrypted executable for example, is dumped as a folder.
@@ -222,7 +222,7 @@ Every dump leaves a small `<folder>.dump-info.json` next to its folder: the titl
 | `dump_subdir` | `homebrew/ps5-app-dumper/dumps` | Folder below a drive or network share that receives the dump |
 | `dump_subdir_console` | `homebrew/ps5-app-dumper/dumps` | The same below `/data`, when dumping to the console itself |
 | `queue_delay` | `30` | Seconds a queued title gets to load before its dump starts, 5-600 |
-| `folder_titles` | `1` | Put the game's title behind its dump folders' names, `PPSA01325-app0_ASTRO's_PLAYROOM`; spaces become `_`, characters a file system may refuse are left out. Dumps named either way are recognised |
+| `folder_titles` | `1` | Put the game's title behind its dump folders' names, `PPSA01325-app0_ASTRO's_PLAYROOM`; spaces become `_`, characters a file system may refuse are left out, and it is plain ASCII (`Ⅻ` becomes `XII`, `é` becomes `e`). Dumps named either way are recognised |
 | `enable_decrypter` | `1` | Decrypt SELF/SPRX files while dumping |
 | `enable_elf2fself` | `0` | Re-sign decrypted executables as FSELF |
 | `enable_backport` | `0` | Patch SDK versions down — advanced, may break the dump |

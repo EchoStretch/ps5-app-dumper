@@ -54,17 +54,92 @@ static int suffix_char(char c)
            c == '!' || c == '\'';
 }
 
+/* one character of UTF-8; a broken one is taken byte by byte */
+static unsigned next_char(const char **s)
+{
+    const unsigned char *p = (const unsigned char *)*s;
+    const int n = *p < 0xC2 ? 0 : *p < 0xE0 ? 1 : *p < 0xF0 ? 2 : *p < 0xF5 ? 3 : 0;
+    unsigned c = n ? *p & (0x3F >> n) : *p;
+    for (int i = 1; i <= n; i++) {
+        if ((p[i] & 0xC0) != 0x80) { ++*s; return 0xFFFD; }
+        c = c << 6 | (p[i] & 0x3F);
+    }
+    *s += n + 1;
+    return *p >= 0x80 && !n ? 0xFFFD : c;
+}
+
+/* NULL: it has no ASCII form */
+static const char *ascii_of(unsigned c, char one[2])
+{
+    static const char *const roman[] = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "L", "C", "D", "M",
+                                         "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "l", "c", "d", "m" };
+    /* U+00C0 to U+017F, a dot for those of two letters or none */
+    static const char latin[] = "AAAAAA.CEEEEIIII.NOOOOOxOUUUUY..aaaaaa.ceeeeiiii.nooooo.ouuuuy.y"
+                                "AaAaAaCcCcCcCcDd..EeEeEeEeEeGgGgGgGgHh..IiIiIiIiI...JjKk.LlLlLlL"
+                                "lLlNnNnNn...OoOoOo..RrRrRrSsSsSsSsTtTt..UuUuUuUuUuUuWwYyYZzZzZzs";
+    one[1] = '\0';
+    if (c < 0x80) one[0] = (char)c;
+    else if (c >= 0xFF01 && c <= 0xFF5E) one[0] = (char)(c - 0xFF01 + '!');
+    else if (c >= 0x2160 && c <= 0x217F) return roman[c - 0x2160];
+    else if (c >= 0xC0 && c <= 0x17F && latin[c - 0xC0] != '.') one[0] = latin[c - 0xC0];
+    else if ((c >= 0x2010 && c <= 0x2015) || c == 0x2212) one[0] = '-';
+    else switch (c) {
+        case 0x2122: case 0xAE: case 0xA9: case 0x2120:                              /* TM (R) (C) SM */
+        case 0x200B: case 0x200C: case 0x200D: case 0x200E: case 0x200F: case 0xFEFF: return "";
+        case 0x2018: case 0x2019: case 0x201A: case 0x2032: one[0] = '\''; break;
+        case 0x201C: case 0x201D: case 0x201E: case 0x2033: one[0] = '"'; break;
+        case 0xB9: one[0] = '1'; break;
+        case 0xB2: one[0] = '2'; break;
+        case 0xB3: one[0] = '3'; break;
+        case 0xBC: return "1-4";
+        case 0xBD: return "1-2";
+        case 0xBE: return "3-4";
+        case 0x2026: return "...";
+        case 0xDF: return "ss";
+        case 0xC6: return "AE";
+        case 0xE6: return "ae";
+        case 0x152: return "OE";
+        case 0x153: return "oe";
+        default: return c >= 0x300 && c <= 0x36F ? "" : NULL;      /* accents on their own */
+    }
+    return one;
+}
+
+void title_ascii(const char *title, char *out, size_t out_size)
+{
+    size_t n = 0, letters = 0, lost = 0;
+    if (!out_size) return;
+    for (const char *p = title ? title : ""; *p; ) {
+        char one[2];
+        const unsigned c = next_char(&p);
+        const char *a = ascii_of(c, one);
+        if (!a) {
+            /* a sign or a letter? near enough: signs are in these blocks */
+            lost += c >= 0xC0 && !(c >= 0x2000 && c < 0x2C00) && !(c >= 0x3000 && c < 0x3040) &&
+                    c != 0x30FB && !(c >= 0xFE00 && c < 0xFE10) && c != 0xFFFD && !(c >= 0x1F000 && c < 0x20000);
+            a = " ";
+        }
+        for (; *a && n < out_size - 1; a++) {
+            letters += (*a >= 'A' && *a <= 'Z') || (*a >= 'a' && *a <= 'z');
+            out[n++] = *a;
+        }
+    }
+    out[lost > letters ? 0 : n] = '\0';
+}
+
 #define TITLE_SUFFIX_MAX 40
 
 void dump_title_suffix(const char *title, char *out, size_t out_size)
 {
     char buf[TITLE_SUFFIX_MAX + 1];
+    char plain[512];
     size_t n = 0;
-    const char *p = title ? title : "";
+    title_ascii(title, plain, sizeof(plain));
+    const char *p = plain;
 
     for (; *p && n < TITLE_SUFFIX_MAX; p++) {
         char c = (*p == ' ') ? '_' : *p;
-        if (!suffix_char(c)) continue;          /* colons, question marks, the TM sign, ... */
+        if (!suffix_char(c)) continue;          /* colons, question marks, ... */
         if (c == '_' && (n == 0 || buf[n - 1] == '_')) continue;
         buf[n++] = c;
     }
