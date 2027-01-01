@@ -23,7 +23,9 @@ along with this program; see the file COPYING. If not, see
 #include <string.h>
 #include <pthread.h>
 
+#include "dlc_installed.h"
 #include "dlc_mount.h"
+#include "dlc_owned.h"
 #include "routes.h"
 #include "app_scan.h"
 #include "app_launch.h"
@@ -588,6 +590,9 @@ static void handle_library(whb_req_t *req)
     if (!lib) { whb_send_error(req, 500, "out of memory"); return; }
 
     int count = library_scan(lib, LIBRARY_SCAN_MAX);
+    dumper_config_t cfg;
+    cfg_snapshot(&cfg);
+    struct { dlc_installed_t on[DLC_MAX]; char own[DLC_MAX][20]; } *dlc = calloc(1, sizeof(*dlc));
 
     sb_t sb;
     sb_init(&sb);
@@ -615,11 +620,26 @@ static void handle_library(whb_req_t *req)
                   lib[i].playgo.chunks, lib[i].playgo.wanted, lib[i].playgo.here);
         sb_puts(&sb, ",\"mountedFrom\":");
         sb_json_str(&sb, lib[i].mounted_from);
+        const int have = dlc && lib[i].addcont_count ? dlc_installed(lib[i].title_id, dlc->on, DLC_MAX) : 0;
         sb_puts(&sb, ",\"addcont\":[");
         for (int k = 0; k < lib[i].addcont_count; k++) {
             sb_puts(&sb, k ? ",{\"label\":" : "{\"label\":");
             sb_json_str(&sb, lib[i].addcont[k]);
-            sb_printf(&sb, ",\"bytes\":%llu}", (unsigned long long)lib[i].addcont_bytes[k]);
+            sb_printf(&sb, ",\"bytes\":%llu", (unsigned long long)lib[i].addcont_bytes[k]);
+            for (int e = 0; e < have; e++)
+                if (dlc->on[e].empty && !strcmp(dlc->on[e].label, lib[i].addcont[k])) sb_puts(&sb, ",\"empty\":true");
+            sb_puts(&sb, "}");
+        }
+        /* those without files that are owned but not installed: packages are
+           made of them as well. unlock_dlc = 0 leaves that list alone */
+        sb_puts(&sb, "],\"unlocks\":[");
+        const int own = dlc && cfg.unlock_dlc ? dlc_owned(lib[i].title_id, dlc->own, DLC_MAX) : 0;
+        for (int k = 0, any = 0; k < own; k++) {
+            int seen = 0;
+            for (int j = 0; j < lib[i].addcont_count && !seen; j++) seen = !strcmp(lib[i].addcont[j], dlc->own[k]);
+            if (seen) continue;
+            if (any++) sb_puts(&sb, ",");
+            sb_json_str(&sb, dlc->own[k]);
         }
         sb_puts(&sb, "]}");
     }
@@ -636,6 +656,7 @@ static void handle_library(whb_req_t *req)
               running ? "true" : "false",
               app_launch_probably_available() ? "true" : "false");
 
+    free(dlc);
     free(lib);
     whb_send_sb(req, 200, &sb);
 }

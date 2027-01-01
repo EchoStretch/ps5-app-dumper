@@ -26,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include <unistd.h>
 
 #include "dlc_installed.h"
+#include "dlc_owned.h"
 #include "app_scan.h"
 #include "fpkg.h"
 #include "ps5_dumper.h"
@@ -40,10 +41,6 @@ extern const size_t        fpkg_elf_len;
 /* It says something twice a second while it works; opening a large game or a
    slow drive's flush can take a while. */
 #define SILENT_MAX  600
-/* what the console's account owns */
-#ifndef ENTITLEMENTS
-#define ENTITLEMENTS "/system_data/priv/license/entitlement4.db"
-#endif
 
 void fpkg_settings(dumper_config_t *cfg, int is_ps4)
 {
