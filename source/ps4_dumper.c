@@ -87,6 +87,14 @@ static void copy_meta_file(const char *tmpl, const char *title_id,
         if (!file_exists(src)) snprintf(src, sizeof(src), tmpl, title_id);
     }
 
+    /* A game without trophies has no npbind.dat. Copying it anyway would put it
+       on the checksum list as FAILED, and such a dump cannot be resumed. Where the
+       package did have one, that is encrypted, and the clear copy is missing. */
+    if (!file_exists(src) && !file_exists(dst)) {
+        write_log(logpath, "Info: this title has no %s", fname);
+        return;
+    }
+
     if (fs_copy_file(src, dst) == 0) {
         write_log(logpath, "Copied meta: %s", dst);
     } else {
