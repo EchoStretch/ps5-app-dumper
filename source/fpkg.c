@@ -29,6 +29,7 @@ along with this program; see the file COPYING. If not, see
 #include "app_scan.h"
 #include "fpkg.h"
 #include "ps5_dumper.h"
+#include "sums.h"
 #include "utils.h"
 
 extern const unsigned char fpkg_elf[];
@@ -469,6 +470,7 @@ static int pack_dlc(const char *dest, const char *title_id, const char *name, co
     const int rc = run(args, 5, step, NULL, 0, err, err_size);
     unlink(part);
     dump_remove_tree(loose);
+    sums_forget(loose);     /* they are no part of a dump */
     if (empty) {
         unlink(note);
         rmdir(mount);
@@ -487,6 +489,58 @@ int fpkg_dlc_empty(const char *dest, const char *title_id, const char *name, con
                    gpudec_step_t step, char *err, size_t err_size)
 {
     return pack_dlc(dest, title_id, name, dlc, 1, step, err, err_size);
+}
+
+void fpkg_stage(const char *title_id, char *out, size_t out_size)
+{
+    char work[512];
+    fpkg_discard(GPUDEC_WORK, title_id);        /* what a run that was cut off left */
+    fpkg_work_dir(GPUDEC_WORK, title_id, work, sizeof(work));
+    fpkg_dlc_waiting(work, out, out_size);
+}
+
+/* Not fs_copy_file(): that one notes what it copies as part of a dump. */
+static int copy_package(const char *from, const char *to)
+{
+    static char buf[0x10000];
+    ssize_t n = -1;
+    int in = open(from, O_RDONLY), out = in < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out >= 0)
+        while ((n = read(in, buf, sizeof(buf))) > 0)
+            if (write(out, buf, (size_t)n) != n) { n = -1; break; }
+    if (out >= 0 && fsync(out) != 0) n = -1;
+    const int err = errno;
+    if (out >= 0 && close(out) != 0) n = -1;
+    if (in >= 0) close(in);
+    if (n != 0) errno = err;
+    return n == 0 ? 0 : -1;
+}
+
+int fpkg_deliver(const char *title_id, const char *stage, const char *dlc)
+{
+    struct dirent *e;
+    int there = 0;
+    DIR *d = opendir(stage);
+    while (d && !abort_requested() && (e = readdir(d))) {
+        char from[1400], to[1400], part[1410];
+        const size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".pkg")) continue;
+        snprintf(from, sizeof(from), "%s/%s", stage, e->d_name);
+        snprintf(to, sizeof(to), "%s/%s", dlc, e->d_name);
+        snprintf(part, sizeof(part), "%s.part", to);
+        mkdirs(dlc);
+        /* an older one stays until the new one is whole */
+        if (copy_package(from, part) == 0 && rename(part, to) == 0) {
+            write_log(g_log_path, "DLC: %s", to);
+            there++;
+            continue;
+        }
+        write_log(g_log_path, "WARNING: DLC package %s could not be written, errno %d, it is LEFT OUT", to, errno);
+        unlink(part);
+    }
+    if (d) closedir(d);
+    fpkg_discard(GPUDEC_WORK, title_id);
+    return there;
 }
 
 int fpkg_discard(const char *dest, const char *title_id)

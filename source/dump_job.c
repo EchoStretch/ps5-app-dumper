@@ -65,6 +65,7 @@ typedef struct {
     int             dlc_only;       /* the DLC alone, the game stays as it is */
     int             picked;         /* only the DLC in dlc_pick, not all of them */
     char            dlc_pick[DLC_MAX];  /* 1: app.dlc[i] was picked */
+    int             pick_unlock;    /* with picked: those that only unlock something too */
     time_t          started;
 } job_request_t;
 
@@ -161,28 +162,48 @@ static int dump_dlc(const job_request_t *req, const char *name, const char *dlc)
     return dump_dlc_folder(SANDBOX_PATH, name, req->app.title_id, req->out);
 }
 
-/* The DLC that only unlock something, which nothing is mounted for. */
+/* The packages for a dump into folders are made on the console first. */
+static const char *unlock_dir(const job_request_t *req, const char *dlc, char *stage, size_t size)
+{
+    if (req->dlc_fpkg) return dlc;
+    fpkg_stage(req->app.title_id, stage, size);
+    return stage;
+}
+
+static int unlock_done(const job_request_t *req, const char *stage, const char *dlc, int made)
+{
+    if (req->dlc_fpkg) return made;
+    made = fpkg_deliver(req->app.title_id, stage, dlc);
+    pthread_mutex_lock(&g_mtx);
+    g_status.step = 0;      /* folders are copied next, which counts bytes */
+    pthread_mutex_unlock(&g_mtx);
+    return made;
+}
+
+/* The DLC that only unlock something, which nothing is mounted for. They become
+   packages, whatever the game is dumped as: there is nothing for a folder. */
 static int dump_owned_dlc(const job_request_t *req, const char *dlc)
 {
-    char why[240] = "";
-    if (!req->dlc_fpkg) return 0;
+    char why[240] = "", stage[600];
     if (!req->cfg.unlock_dlc) {
         write_log(g_log_path, "DLC: those without files are left out (unlock_dlc = 0)");
         return 0;
     }
-    const int n = fpkg_owned(dlc, req->app.title_id, set_step, why, sizeof(why));
+    const char *at = unlock_dir(req, dlc, stage, sizeof(stage));
+    const int n = fpkg_owned(at, req->app.title_id, set_step, why, sizeof(why));
     if (n < 0) write_log(g_log_path, "DLC: those without files are left out, %s", why);
-    return n > 0 ? n : 0;
+    return unlock_done(req, at, dlc, n > 0 ? n : 0);
 }
 
-/* The installed DLC that are not mounted. One without files never is: with
-   packages as output it gets one all the same. One with files is out of reach
+/* The installed DLC that are not mounted. One without files never is: it gets
+   a package all the same. One with files is out of reach
    until the game mounts it, which has to be said: it would be missed later.
    note gets that for the result. Returns how many packages were made. */
 static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *note, size_t note_size)
 {
     int made = 0, away = 0;
-    char which[24] = "", why[240];
+    char which[24] = "", why[240], stage[600];
+    const char *at = unlock_dir(req, dlc, stage, sizeof(stage));
     note[0] = '\0';
     dlc_installed_t *have = calloc(DLC_MAX, sizeof(*have));
     const int n = have ? dlc_installed(req->app.title_id, have, DLC_MAX) : 0;
@@ -195,8 +216,6 @@ static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *n
             write_log(g_log_path, "WARNING: DLC %s has files (%.1f MB) and is not mounted, it is LEFT OUT. "
                                   "Open the part of the game that uses it, then use Dump DLC", d->label, d->room / 1048576.0);
             if (!away++) snprintf(which, sizeof(which), "%s", d->label);
-        } else if (!req->dlc_fpkg) {
-            write_log(g_log_path, "DLC: %s looks empty, it only unlocks something and is not dumped", d->label);
         } else if (!req->cfg.unlock_dlc) {
             write_log(g_log_path, "DLC: %s looks empty and is left out (unlock_dlc = 0)", d->label);
         } else if (!d->name[0]) {
@@ -205,11 +224,12 @@ static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *n
             /* the finished one gives way only to a new one */
             if (fpkg_dlc_there(dlc, d->name)) continue;
             write_log(g_log_path, "DLC: %s looks empty and is never mounted, its package only unlocks something", d->label);
-            if (fpkg_dlc_empty(req->out, req->app.title_id, d->name, dlc, set_step, why, sizeof(why)) == 0) made++;
+            if (fpkg_dlc_empty(req->dlc_fpkg ? req->out : GPUDEC_WORK, req->app.title_id, d->name, at, set_step, why, sizeof(why)) == 0) made++;
             else write_log(g_log_path, "WARNING: DLC %s is LEFT OUT, no package could be made: %s", d->label, why);
         }
     }
     free(have);
+    made = unlock_done(req, at, dlc, made);
     if (away) {
         snprintf(note, note_size, ". WARNING: %d DLC with files not mounted and LEFT OUT (%s%s), see the log", away, which, away > 1 ? ", ..." : "");
         printf_notification("%d DLC with files LEFT OUT:\n%s%s\nOpen it in the game, then use Dump DLC.", away, which, away > 1 ? ", ..." : "");
@@ -228,7 +248,7 @@ static void worker_dlc_only(job_request_t *req)
 {
     dlc_over_said(req);
     char dlc[1000] = "";
-    if (req->dlc_fpkg) fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 0, dlc, sizeof(dlc));
+    fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 0, dlc, sizeof(dlc));
     char away[160] = "";
     int todo[DLC_MAX], n = 0, had = 0, more = 0;
     uint64_t estimate = 0;
@@ -262,12 +282,6 @@ static void worker_dlc_only(job_request_t *req)
     g_status.state = JOB_RUNNING;
     pthread_mutex_unlock(&g_mtx);
 
-    if (!n && !req->dlc_fpkg) {
-        dump_unmounted_dlc(req, dlc, away, sizeof(away));
-        finish(JOB_DONE, "All %d DLC of %s are dumped already%s", had, req->app.title_id, away);
-        return;
-    }
-
     uint64_t avail = 0;
     if (req->cfg.check_free_space && free_bytes(req->dest, &avail) == 0 && estimate > avail) {
         finish(JOB_FAILED, "Not enough space: the DLC need %.1f GB, the drive has %.1f GB free",
@@ -279,11 +293,10 @@ static void worker_dlc_only(job_request_t *req)
     copy_start_time = time(NULL);
 
     int rc = 0;
-    if (req->dlc_fpkg) {
-        fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 1, dlc, sizeof(dlc));
-        if (!req->picked) more = dump_owned_dlc(req, dlc);
-    }
-    if (!req->picked && !abort_requested()) more += dump_unmounted_dlc(req, dlc, away, sizeof(away));
+    const int unlock = !req->picked || req->pick_unlock;
+    if (req->dlc_fpkg) fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 1, dlc, sizeof(dlc));
+    if (unlock) more = dump_owned_dlc(req, dlc);
+    if (unlock && !abort_requested()) more += dump_unmounted_dlc(req, dlc, away, sizeof(away));
     set_stage("Dumping DLC");
     for (int k = 0; k < n && rc == 0 && !abort_requested(); k++)
         rc = dump_dlc(req, req->app.dlc[todo[k]], dlc);
@@ -625,8 +638,9 @@ static void *worker(void *arg)
     /* the DLC mounted with the title go next to it, each as a folder of its own */
     if (!req->cfg.dump_dlc && req->app.dlc_count)
         write_log(g_log_path, "DLC: %d mounted, left out (dump_dlc = 0)", req->app.dlc_count);
-    char waiting[600], away[160] = "";
-    fpkg_dlc_waiting(req->dest, waiting, sizeof(waiting));
+    char waiting[1000], away[160] = "";
+    if (req->dlc_fpkg) fpkg_dlc_waiting(req->dest, waiting, sizeof(waiting));
+    else               fpkg_dlc_dir(req->dest, req->app.title_id, req->app.title, 0, waiting, sizeof(waiting));
     if (req->cfg.dump_dlc) dlc_over_said(req);
     if (req->cfg.dump_dlc && rc == 0 && !abort_requested()) dump_owned_dlc(req, waiting);
     for (int i = 0; req->cfg.dump_dlc && rc == 0 && !abort_requested() && i < req->app.dlc_count; i++) {
@@ -791,7 +805,7 @@ void job_dest_path(const char *mount, const dumper_config_t *cfg, char *out, siz
 
 static int job_start_ex(const char *app_dir, const char *mount,
                         const dumper_config_t *cfg, int overwrite, int dlc_only,
-                        const char *const *names, int count,
+                        const char *const *names, int count, int pick_unlock,
                         char *err, size_t err_size)
 {
     #define FAIL(msg) do { if (err && err_size) snprintf(err, err_size, "%s", msg); \
@@ -862,7 +876,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
     if (cfg->fpkg) fpkg_work_dir(req->out, app.title_id, req->dest, sizeof(req->dest));
     else               snprintf(req->dest, sizeof(req->dest), "%s", req->out);
 
-    if (dlc_only && !app.dlc_count && !req->dlc_fpkg) {
+    if (dlc_only && !app.dlc_count && !req->dlc_fpkg && !cfg->unlock_dlc) {
         free(req);
         FAIL("no DLC is mounted with this title - some are only in a certain part of the game, those that only unlock content never");
     }
@@ -875,6 +889,7 @@ static int job_start_ex(const char *app_dir, const char *mount,
         }
         req->picked = req->dlc_pick[i] = 1;
     }
+    if (pick_unlock) req->picked = req->pick_unlock = 1;
 
     /* the game's dump is none of a DLC-only job's business */
     dump_presence_t there = dlc_only ? DUMP_ABSENT
@@ -963,14 +978,14 @@ int job_start(const char *app_dir, const char *mount,
               const dumper_config_t *cfg, int overwrite,
               char *err, size_t err_size)
 {
-    return job_start_ex(app_dir, mount, cfg, overwrite, 0, NULL, 0, err, err_size);
+    return job_start_ex(app_dir, mount, cfg, overwrite, 0, NULL, 0, 0, err, err_size);
 }
 
 int job_start_dlc(const char *app_dir, const char *mount,
-                  const dumper_config_t *cfg, const char *const *names, int count,
+                  const dumper_config_t *cfg, const char *const *names, int count, int unlock,
                   char *err, size_t err_size)
 {
-    return job_start_ex(app_dir, mount, cfg, 0, 1, names, count, err, err_size);
+    return job_start_ex(app_dir, mount, cfg, 0, 1, names, count, unlock, err, err_size);
 }
 
 void job_abort(void)

@@ -95,6 +95,13 @@ int fpkg_dlc_empty(const char *dest, const char *title_id, const char *name, con
    Those with files that are not installed are named in the log. */
 int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *err, size_t err_size);
 
+/* For dumps into folders, which may be on a network share the package writer
+   does not see: the packages above are made in a folder on the console, and
+   fpkg_deliver() copies them to dlc, which is made when there is one. It
+   returns how many arrived and removes that folder. */
+void fpkg_stage(const char *title_id, char *out, size_t out_size);
+int  fpkg_deliver(const char *title_id, const char *stage, const char *dlc);
+
 /* Removes the working folder and nothing else. 0 when it is gone. */
 int fpkg_discard(const char *dest, const char *title_id);
 

@@ -76,10 +76,11 @@ int  job_start(const char *app_dir, const char *mount,
    off. The game's own dump and its info file are left alone.
    names picks some of them (their pfsmnt names); those are dumped even when
    they are there already, which replaces them. Without names (count 0) all
-   are taken, and the ones dumped already are skipped. Same returns as
-   job_start. */
+   are taken, and the ones dumped already are skipped. unlock adds those that
+   only unlock something to the picked ones, or picks them alone; without any
+   pick they are included. Same returns as job_start. */
 int  job_start_dlc(const char *app_dir, const char *mount,
-                   const dumper_config_t *cfg, const char *const *names, int count,
+                   const dumper_config_t *cfg, const char *const *names, int count, int unlock,
                    char *err, size_t err_size);
 
 /* Asks the running job to stop. The copy routines look for this between

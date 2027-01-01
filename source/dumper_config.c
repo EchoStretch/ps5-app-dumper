@@ -82,8 +82,8 @@ static const whb_cfg_key_t g_keys[] = {
                  "; dump_dlc = 1 -> the DLC mounted with a title are dumped along with it, each as a\n"
                  ";                 folder of its own next to the game's (default)\n" },
     { .ini_name = "unlock_dlc", .web_name = "unlockDlc", .type = WHB_CFG_BOOL, .def = 1,
-      .comment = "; unlock_dlc = 1 -> with ps4_fpkg or ps5_fpkg, and dump_dlc: DLC without files, which only unlock\n"
-                 ";                   something, get packages too. Which ones the account owns is read\n"
+      .comment = "; unlock_dlc = 1 -> with dump_dlc: DLC without files, which only unlock something, get small\n"
+                 ";                   packages, also when the game is dumped as a folder. Which ones the account owns is read\n"
                  ";                   from the console's licence database (default)\n"
                  "; unlock_dlc = 0 -> that database is left alone\n" },
     { .ini_name = "folder_titles", .web_name = "folderTitles", .type = WHB_CFG_BOOL, .def = 1,

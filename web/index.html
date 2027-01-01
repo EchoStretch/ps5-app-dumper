@@ -614,8 +614,8 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
             </div>
             <div class="row" id="row-unlock">
               <div class="txt">
-                <div class="label">Unlock-only DLC (fPKG)</div>
-                <div class="hint">DLC you own that hold no files get a small package as well. Reads the console's licence database. Turn it off if that causes trouble on your firmware.</div>
+                <div class="label">Unlock-only DLC</div>
+                <div class="hint">DLC you own that hold no files become small packages to install, also next to a dump in folders. Reads the console's licence database. Turn it off if that causes trouble on your firmware.</div>
               </div>
               <label class="sw"><input type="checkbox" id="c-unlock"><span></span></label>
             </div>
@@ -830,8 +830,10 @@ function mountTag(from){
 function installing(t){ return !!t.installing; }
 /* below 100 with the install over: chunks the console never fetched */
 function partial(t){ return !t.installing && typeof t.installed === "number" && t.installed >= 0 && t.installed < 100; }
-/* DLC become packages: then those that are not mounted may get one too */
-function dlcPacks(titleId){ return !!(state.config && (isPs4Id(titleId) ? state.config.ps4Fpkg : state.config.ps5Fpkg)); }
+/* DLC that only unlock something get packages, without being mounted */
+function unlockPacks(){ return !!state.config && state.config.unlockDlc !== 0; }
+/* there is something to do for a game none of whose DLC is mounted */
+function dlcPacks(titleId){ return unlockPacks() || !!(state.config && (isPs4Id(titleId) ? state.config.ps4Fpkg : state.config.ps5Fpkg)); }
 function dlcTag(a){
   var n = a.dlc ? a.dlc.length : 0;
   var known = libraryEntry(a.titleId);
@@ -973,7 +975,7 @@ function renderApps(){
       var n = Number(el.getAttribute("data-nodlc")), dir = el.getAttribute("data-dir");
       /* packages are made of those without files too, and the log names the others */
       if(dlcPacks(dir.slice(0, 9))){ startDlcDump(el, dir, null); return; }
-      toast("None of the " + n + " DLC is mounted. Most only unlock what is in the game already and never are, so there is nothing to dump: they keep " +
+      toast("None of the " + n + " DLC is mounted. Most only unlock what is in the game already and never are, so there is nothing to dump, unless Unlock-only DLC is on under Settings: they keep " +
             "working for a dump started on this console. One with files is mounted when the game uses it - open that part of the game, then try again.", "bad");
     });
   });
@@ -984,11 +986,14 @@ function renderApps(){
     Array.prototype.forEach.call(p.querySelectorAll("input[data-name]"), function(c){
       c.addEventListener("change", function(){ state.dlcPicked[c.getAttribute("data-name")] = c.checked; });
     });
+    var ul = p.querySelector("[data-unlock]");
+    if(ul) ul.addEventListener("change", function(){ state.dlcUnlock = ul.checked; });
     var go = p.querySelector("[data-pickgo]"), no = p.querySelector("[data-pickno]");
     go.addEventListener("click", function(){
       var names = Object.keys(state.dlcPicked).filter(function(n){ return state.dlcPicked[n]; });
-      if(!names.length){ toast("Tick at least one DLC.", "bad"); return; }
-      startDlcDump(go, state.dlcPick, names);
+      var box = p.querySelector("[data-unlock]"), unlock = !!box && box.checked;
+      if(!names.length && !unlock){ toast("Tick at least one DLC.", "bad"); return; }
+      startDlcDump(go, state.dlcPick, names, unlock);
     });
     no.addEventListener("click", function(){ state.dlcPick = null; renderApps(); });
   });
@@ -1008,6 +1013,7 @@ function dlcDumpedAt(name){
 }
 state.dlcPick = null;    /* the dir whose DLC list is open */
 state.dlcPicked = {};
+state.dlcUnlock = true;  /* the entry for those without files is ticked */
 function dlcPickPanel(a, known){
   var sizes = {};
   (known && known.addcont || []).forEach(function(x){ sizes[x.label] = x.bytes; });
@@ -1018,6 +1024,8 @@ function dlcPickPanel(a, known){
            '<span class="lbl">' + esc(label) + (at ? '<span class="tag there" title="Dumped: ' + esc(at) + ' - ticked, it is dumped anew">DUMPED</span>' : "") + '</span>' +
            (sizes[label] ? '<span class="size">' + bytes(sizes[label]) + '</span>' : "") + '</label>';
   }).join("");
+  if(unlockPacks()) rows += '<label><input type="checkbox" data-unlock' + (state.dlcUnlock ? " checked" : "") + '>' +
+           '<span class="lbl">Unlock-only DLC, if there are any (packages)</span></label>';
   return '<div class="dlc-pick">' + rows +
          '<div class="pick-acts"><button class="mini" type="button" data-pickno>Cancel</button>' +
          '<button class="mini" type="button" data-pickgo>Dump selected</button></div></div>';
@@ -1038,12 +1046,13 @@ function dumpDlcOnly(btn, dir){
   }
   startDlcDump(btn, dir, null);
 }
-function startDlcDump(btn, dir, names){
+function startDlcDump(btn, dir, names, unlock){
   if(whb.busy){ toast("A dump is running already.", "bad"); return; }
   if(!state.target){ toast("Select a destination drive first.", "bad"); return; }
   var request = {app: dir, target: state.target, only: "dlc"};
   /* ten labels a parameter: the server takes neither one each nor long values */
   for(var i = 0; names && i < names.length; i += 10) request["d" + i / 10] = names.slice(i, i + 10).map(dlcLabel).join(".");
+  if(unlock) request.unlock = 1;
   btn.disabled = true;
   post("/api/dump", request).then(function(d){
     whb.busy = true;
@@ -1052,7 +1061,7 @@ function startDlcDump(btn, dir, names){
     renderApps();
     renderJob(d.job);
     updateAction();
-    toast("Dumping " + (names ? names.length : 1) + " DLC", "ok");
+    toast("Dumping " + (names && names.length ? names.length + " " : "") + "DLC", "ok");
   }).catch(function(e){ toast(e.message, "bad"); }).then(function(){ btn.disabled = false; });
 }
 
@@ -1913,7 +1922,7 @@ function updatePlatformOptions(){
 
   /* PS4-only: split layout + PS4 SDK target. PS5-only: PS5 SDK target. */
   $("row-fpkg").hidden  = !p.ps4;
-  $("row-unlock").hidden = !(state.config && state.config.dumpDlc !== 0 && (p.ps4 && state.config.ps4Fpkg || p.ps5 && state.config.ps5Fpkg));
+  $("row-unlock").hidden = !(state.config && state.config.dumpDlc !== 0);
   $("row-apart").hidden = !p.ps4 || !(state.config && state.config.ps4Fpkg);
   $("row-split").hidden = !p.ps4 || !!(state.config && state.config.ps4Fpkg);
   $("row-bp4").hidden   = !p.ps4;
