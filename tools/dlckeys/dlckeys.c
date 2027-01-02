@@ -56,6 +56,10 @@ extern int32_t sceKernelGetAppInfo(pid_t pid, void *info);
 extern int32_t sceSysmoduleLoadModuleInternal(uint32_t id);
 extern int32_t sceSysmoduleUnloadModuleInternal(uint32_t id);
 
+/* What the libraries are started with, all zero, and what they say back. They
+   refuse what is not zero and look at more than 32 bytes, so there is plenty. */
+typedef struct { _Alignas(16) uint8_t param[256], boot[256]; } start_t;
+
 static intptr_t g_ours;                 /* our app info in the kernel, once it is changed */
 static uint8_t  g_saved[INFO_SIZE];
 static int      g_module = -1, g_content = -1, g_ipmi;
@@ -118,8 +122,8 @@ static int look_like(pid_t game, const uint8_t *info)
 /* Mounts one DLC for the game, or unmounts it. */
 static int mount_one(const char *what, const char *which)
 {
-    uint8_t zeros[2][32] = {{0}};
-    char point[16] = "";
+    static start_t start;
+    char point[32] = "";
     int res = 0, rc;
     g_content = sceKernelLoadStartModule(APP_CONTENT, 0, NULL, 0, NULL, &res);
     if (g_content < 0) return end("the content library does not load", (unsigned)g_content);
@@ -128,15 +132,12 @@ static int mount_one(const char *what, const char *which)
         (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentAddcontMount");
     int32_t (*unmount)(const char *) = (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentAddcontUnmount");
     if (!init || !mount || !unmount) return end("the content library lacks a function", 0);
-    const int started = init(zeros[0], zeros[1]);      /* an error when it was done before, which is fine */
+    const int started = init(start.param, start.boot);
+    if (started < 0) return end("the content library does not start", (unsigned)started);
     if (!strcmp(what, "mount")) {
         label_t label = {{0}, {0}};
         snprintf(label.data, sizeof(label.data), "%s", which);
-        if ((rc = mount(0, &label, point)) < 0) {
-            char why[80];
-            snprintf(why, sizeof(why), "the DLC does not mount, the content library started with 0x%08x", (unsigned)started);
-            return end(why, (unsigned)rc);
-        }
+        if ((rc = mount(0, &label, point)) < 0) return end("the DLC does not mount", (unsigned)rc);
         printf("MOUNTED %.15s\n", point);
     } else {
         snprintf(point, sizeof(point), "%s", which);
@@ -151,7 +152,8 @@ static int mount_one(const char *what, const char *which)
 int main(void)
 {
     char title_id[16] = "", what[8] = "", which[20] = "";
-    uint8_t info[INFO_SIZE], zeros[2][32] = {{0}};
+    static start_t start;
+    uint8_t info[INFO_SIZE];
     int res = 0, rc;
     uint32_t count = 0, got = 0;
 
@@ -181,7 +183,7 @@ int main(void)
         (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_module, "sceNpEntitlementAccessGetEntitlementKey");
     if (!init || !list_all || !get_key) return end("the entitlement library lacks a function", 0);
 
-    rc = init(zeros[0], zeros[1]);
+    rc = init(start.param, start.boot);
     if (rc < 0 && (uint32_t)rc != ALREADY_INITIALIZED) return end("the entitlement library does not start", (unsigned)rc);
     if (what[0]) return mount_one(what, which);
     if ((rc = list_all(0, NULL, 0, &count)) < 0) return end("the DLC are not told", (unsigned)rc);
