@@ -128,11 +128,15 @@ static int mount_one(const char *what, const char *which)
         (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentAddcontMount");
     int32_t (*unmount)(const char *) = (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentAddcontUnmount");
     if (!init || !mount || !unmount) return end("the content library lacks a function", 0);
-    init(zeros[0], zeros[1]);       /* says so when it was done before, which is fine */
+    const int started = init(zeros[0], zeros[1]);      /* an error when it was done before, which is fine */
     if (!strcmp(what, "mount")) {
         label_t label = {{0}, {0}};
         snprintf(label.data, sizeof(label.data), "%s", which);
-        if ((rc = mount(0, &label, point)) < 0) return end("the DLC does not mount", (unsigned)rc);
+        if ((rc = mount(0, &label, point)) < 0) {
+            char why[80];
+            snprintf(why, sizeof(why), "the DLC does not mount, the content library started with 0x%08x", (unsigned)started);
+            return end(why, (unsigned)rc);
+        }
         printf("MOUNTED %.15s\n", point);
     } else {
         snprintf(point, sizeof(point), "%s", which);
