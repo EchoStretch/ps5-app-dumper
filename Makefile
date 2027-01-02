@@ -33,6 +33,8 @@ WHB_SOURCES := $(filter-out source/web_assets.c source/tile_assets.c source/self
 WHB_SOURCES += build/gpudec_elf.c
 # Dump Forge's PS4 package writer, a payload of its own that source/fpkg.c starts
 WHB_SOURCES += build/fpkg_elf.c
+# asks the console for the entitlement keys of a game's DLC, started by source/dlc_keys.c
+WHB_SOURCES += build/dlckeys_elf.c
 WHB_SOURCES += $(SMB_LIBS)
 # the dumper's pretend console is harness/, which fakes titles and drives too
 WHB_NO_SIM  := 1
@@ -45,6 +47,13 @@ build/gpudec.elf: $(wildcard tools/selfprobe/*.c tools/selfprobe/*.h) source/sel
 
 build/gpudec_elf.c: build/gpudec.elf
 	$(WHB_ROOT)/tools/bin2c.sh $< gpudec_elf > $@
+
+build/dlckeys.elf: tools/dlckeys/dlckeys.c include/dlc_keys.h include/gpudec.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Werror $(DEC_FLAGS) -Iinclude $(WHB_INC) -o $@ $< -lSceSysmodule
+
+build/dlckeys_elf.c: build/dlckeys.elf
+	$(WHB_ROOT)/tools/bin2c.sh $< dlckeys_elf > $@
 
 # Built in ps5-dump-forge: ps5/build-helper.sh there, then copied here (assets/fpkg/README.md).
 build/fpkg_elf.c: assets/fpkg/ps4-fpkg-helper.elf

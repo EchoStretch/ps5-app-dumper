@@ -47,6 +47,10 @@ Before a dump starts, single or queued, its size is compared with the free space
 
 **DLC that only unlock something** get a small package to install each when the console lists them as owned (*Unlock-only DLC* on **Licensed**, the default; **None** makes no such packages), also when the game is dumped as a folder: they go to `[Game]-[CUSA01234]/DLC/<content id>.pkg` next to the dump. For that the console's licence database is read, never changed; choose **None** if it causes trouble on your firmware. An installed DLC whose package is empty gets one as well: the game never mounts those. These packages are new and not tested in a game yet. They are made on the console and then copied, so a network share works as destination of a folder dump.
 
+**DLC keys (PS5):** a DLC can have an *entitlement key* that the game asks for, and then a package without the right one installs but unlocks nothing. Only the console has it, in the licence of whoever owns the DLC, so **save the keys before a factory reset**: start the game, wait for its title screen and press **Save DLC keys**. They go to `DLC-keys/<title id>.txt` on the destination drive. Every dump with DLC does the same, and puts the keys into the packages it makes. A DLC without files that has a key which is not known gets no package, with a warning in the log.
+
+A DLC package that is not Sony's **hides the real key**, even after it was deleted, so save a game's keys before you install one. The dumper says when that is the case and does not take such a key for the real one. The keys of PS4 games cannot be read yet.
+
 **Packages (fPKG):** with *PS4 output* or *PS5 output* set to **fPKG** a game is dumped straight into a package to install, instead of a folder. The package is written while the game runs, without an uncompressed copy, so it takes about the space of the installed game. The game is closed for decrypting, then the executables are added and the package is checked. What comes with it:
 
     [Game]-[CUSA01234]/
@@ -270,6 +274,7 @@ or from the toast of a build that let them in.
 * PS5-SELF-Pager ( By Idlesauce): [https://github.com/idlesauce/ps5-self-pager](https://github.com/idlesauce/ps5-self-pager)
 * 14.10 decryption, copy checksums and the dump checker: zefie, written with Claude
 * fPKG writer: PS5 Dump Forge, GPL-3.0-or-later (By quer3q, with changes by zefie): [https://github.com/quer3q/ps5-dump-forge](https://github.com/quer3q/ps5-dump-forge)
+* ps5-entitlement-dumper, how a DLC's key is asked for, GPL-3.0 (By MangoScango): [https://github.com/MangoScango/ps5-entitlement-dumper](https://github.com/MangoScango/ps5-entitlement-dumper)
 * PS5 HW Probe ( By alexmi256): [https://github.com/alexmi256/ps5-hw-probe](https://github.com/alexmi256/ps5-hw-probe)
 * galberik-userland ( By mja00): [https://github.com/mja00/galberik-userland](https://github.com/mja00/galberik-userland)
 * PS4-App-Dumper ( By Alazif @ Scene-Collective): [https://github.com/Scene-Collective/ps4-app-dumper](https://github.com/Scene-Collective/ps4-app-dumper)

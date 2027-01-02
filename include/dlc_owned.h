@@ -29,4 +29,8 @@ along with this program; see the file COPYING. If not, see
    again when it changed, and never written. */
 int dlc_owned(const char *title_id, char (*out)[20], int max);
 
+/* 1 when that list says this DLC of the title, of whatever kind, has an
+   entitlement key. */
+int dlc_owned_keyed(const char *title_id, const char *label);
+
 #endif

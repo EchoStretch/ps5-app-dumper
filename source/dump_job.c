@@ -25,6 +25,8 @@ along with this program; see the file COPYING. If not, see
 #include <sys/param.h>
 #include <sys/mount.h>
 
+#include "dlc_keys.h"
+#include "dlc_owned.h"
 #include "dlc_installed.h"
 #include "dlc_mount.h"
 #include "dump_job.h"
@@ -66,6 +68,7 @@ typedef struct {
     int             picked;         /* only the DLC in dlc_pick, not all of them */
     char            dlc_pick[DLC_MAX];  /* 1: app.dlc[i] was picked */
     int             pick_unlock;    /* with picked: those that only unlock something too */
+    int             keys_only;      /* the DLC's entitlement keys, nothing is dumped */
     time_t          started;
 } job_request_t;
 
@@ -145,6 +148,51 @@ static int dlc_dumped(const char *dest, const char *name)
     return dump_info_string(dest, name, "state", state, sizeof(state)) == 0 && strcmp(state, "done") == 0;
 }
 
+/* The DLC's entitlement keys go to a file of their own beside the dumps, and
+   into the packages made of the DLC. note gets what the result has to say. */
+static int read_dlc_keys(const job_request_t *req, dlc_keys_t *k, char *note, size_t note_size)
+{
+    char dir[440], path[480], why[160] = "";
+    const char *id = req->app.title_id;
+    note[0] = '\0';
+    memset(k, 0, sizeof(*k));
+    dlc_keys_reset();
+    if (req->app.is_ps4) return 0;      /* nothing reads a PS4 game's yet */
+    set_stage("Reading DLC keys");
+    snprintf(dir, sizeof(dir), "%s/DLC-keys", req->out);
+    snprintf(path, sizeof(path), "%s/%s.txt", dir, id);
+    const int rc = dlc_keys_read(id, k, why, sizeof(why));
+    if (rc != 0) write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be read: %s", why);
+    dlc_keys_load(path);        /* what an earlier run had and this one has not */
+    if (k->real) {
+        mkdirs(dir);
+        if (dlc_keys_save(path) < 0) {
+            write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be written to %s, errno %d", path, errno);
+            snprintf(note, note_size, "they could not be written to %s", path);
+            return -1;
+        }
+        write_log(g_log_path, "DLC: %d entitlement keys saved to %s", k->real, path);
+    }
+    if (k->fake)
+        write_log(g_log_path, "WARNING: %d DLC have the licence of a package that is not Sony's (" DLC_KEYS_LICENCES "/fake*%s*.rif), "
+                              "which hides Sony's key. It is not taken for the real one", k->fake, id);
+    if (k->missing) write_log(g_log_path, "WARNING: %d DLC have an entitlement key that this console does not tell", k->missing);
+    if (rc != 0) snprintf(note, note_size, "%s", why);
+    return rc;
+}
+
+static void worker_keys_only(const job_request_t *req)
+{
+    dlc_keys_t k;
+    char why[520], more[200] = "";
+    if (read_dlc_keys(req, &k, why, sizeof(why)) != 0) { finish(JOB_FAILED, "No DLC keys saved: %s", why); return; }
+    if (k.fake) snprintf(more, sizeof(more), ". WARNING: %d hidden by a package that is not Sony's, see the log", k.fake);
+    else if (k.missing) snprintf(more, sizeof(more), ". WARNING: %d have a key that this console does not tell", k.missing);
+    if (!k.listed)    finish(JOB_DONE, "%s has no DLC on this account", req->app.title_id);
+    else if (!k.real) finish(more[0] ? JOB_FAILED : JOB_DONE, "None of the %d DLC tells a key%s", k.listed, more);
+    else              finish(JOB_DONE, "%d DLC keys of %s saved to %s/DLC-keys%s", k.real, req->app.title_id, req->out, more);
+}
+
 /* One mounted DLC, as a package if that is wanted and works out, else a folder. */
 static int dump_dlc(const job_request_t *req, const char *name, const char *dlc)
 {
@@ -159,7 +207,18 @@ static int dump_dlc(const job_request_t *req, const char *name, const char *dlc)
         pthread_mutex_unlock(&g_mtx);
         set_stage("Dumping DLC");
     }
-    return dump_dlc_folder(SANDBOX_PATH, name, req->app.title_id, req->out);
+    const int rc = dump_dlc_folder(SANDBOX_PATH, name, req->app.title_id, req->out);
+    char label[17] = "", path[600];
+    if (strlen(name) >= 36) snprintf(label, sizeof(label), "%.16s", name + 20);
+    const char *key = req->app.is_ps4 ? NULL : dlc_keys_of(label);
+    if (rc == 0 && key) {
+        /* where Dump Forge looks for it when it makes a package of the folder */
+        snprintf(path, sizeof(path), "%s/%s/entitlement_key.dat", req->out, name);
+        FILE *f = fopen(path, "w");
+        const int bad = !f || fputs(key, f) < 0;
+        if ((f && fclose(f)) || bad) write_log(g_log_path, "WARNING: the key of DLC %s could not be written, errno %d", name, errno);
+    }
+    return rc;
 }
 
 /* The packages for a dump into folders are made on the console first. */
@@ -223,6 +282,10 @@ static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *n
         } else {
             /* the finished one gives way only to a new one */
             if (fpkg_dlc_there(dlc, d->name)) continue;
+            if (!req->app.is_ps4 && !dlc_keys_of(d->label) && dlc_owned_keyed(req->app.title_id, d->label)) {
+                write_log(g_log_path, "WARNING: DLC %s has an entitlement key, which is not known: LEFT OUT, the game would not take its package", d->label);
+                continue;
+            }
             write_log(g_log_path, "DLC: %s looks empty and is never mounted, its package only unlocks something", d->label);
             if (fpkg_dlc_empty(req->dlc_fpkg ? req->out : GPUDEC_WORK, req->app.title_id, d->name, at, set_step, why, sizeof(why)) == 0) made++;
             else write_log(g_log_path, "WARNING: DLC %s is LEFT OUT, no package could be made: %s", d->label, why);
@@ -247,7 +310,9 @@ static void dlc_over_said(const job_request_t *req)
 static void worker_dlc_only(job_request_t *req)
 {
     dlc_over_said(req);
-    char dlc[1000] = "";
+    char dlc[1000] = "", said[520];
+    dlc_keys_t keys;
+    read_dlc_keys(req, &keys, said, sizeof(said));
     fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 0, dlc, sizeof(dlc));
     char away[160] = "";
     int todo[DLC_MAX], n = 0, had = 0, more = 0;
@@ -475,7 +540,8 @@ static void *worker(void *arg)
         snprintf(g_log_path, sizeof(g_log_path), "%s/log.txt", req->dest);
 
     if (req->dlc_only) {
-        worker_dlc_only(req);
+        if (req->keys_only) worker_keys_only(req);
+        else                worker_dlc_only(req);
         log_use_general();
         free(req);
         return NULL;
@@ -596,6 +662,11 @@ static void *worker(void *arg)
         return NULL;
     }
 
+    if (req->cfg.dump_dlc) {        /* while the game runs for sure */
+        dlc_keys_t keys;
+        char said[520];
+        read_dlc_keys(req, &keys, said, sizeof(said));
+    }
     set_stage("Dumping");
     write_log(g_log_path, "Web UI: dumping %s to %s", req->app.dir, req->dest);
     write_log(g_log_path, "Settings: decrypt=%d fself=%d backport=%d (ps4 level %d, ps5 level %d) split=%d",
@@ -803,6 +874,8 @@ void job_dest_path(const char *mount, const dumper_config_t *cfg, char *out, siz
     else           snprintf(out, out_size, "%s", mount);
 }
 
+#define DLC_KEYS_ONLY 2         /* for dlc_only */
+
 static int job_start_ex(const char *app_dir, const char *mount,
                         const dumper_config_t *cfg, int overwrite, int dlc_only,
                         const char *const *names, int count, int pick_unlock,
@@ -858,7 +931,8 @@ static int job_start_ex(const char *app_dir, const char *mount,
 
     req->app = app;
     req->cfg = *cfg;
-    req->dlc_only = dlc_only;
+    req->dlc_only = dlc_only != 0;
+    req->keys_only = dlc_only == DLC_KEYS_ONLY;
     req->started = time(NULL);
     job_dest_path(mount, cfg, req->out, sizeof(req->out));
     fpkg_settings(&req->cfg, app.is_ps4);
@@ -869,14 +943,18 @@ static int job_start_ex(const char *app_dir, const char *mount,
         free(req);
         FAIL("a package needs decrypted executables - switch on Decrypt executables, or choose folders as output");
     }
-    if (req->dlc_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
+    if (req->keys_only && app.is_ps4) {
+        free(req);
+        FAIL("the DLC keys of PS4 games cannot be read yet");
+    }
+    if (!req->keys_only && req->dlc_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
         free(req);
         FAIL("a package cannot be written to a network share - pick a drive, or choose folders as output");
     }
     if (cfg->fpkg) fpkg_work_dir(req->out, app.title_id, req->dest, sizeof(req->dest));
     else               snprintf(req->dest, sizeof(req->dest), "%s", req->out);
 
-    if (dlc_only && !app.dlc_count && !req->dlc_fpkg && !cfg->unlock_dlc) {
+    if (dlc_only && !req->keys_only && !app.dlc_count && !req->dlc_fpkg && !cfg->unlock_dlc) {
         free(req);
         FAIL("no DLC is mounted with this title - some are only in a certain part of the game, those that only unlock content never");
     }
@@ -986,6 +1064,11 @@ int job_start_dlc(const char *app_dir, const char *mount,
                   char *err, size_t err_size)
 {
     return job_start_ex(app_dir, mount, cfg, 0, 1, names, count, unlock, err, err_size);
+}
+
+int job_start_keys(const char *app_dir, const char *mount, const dumper_config_t *cfg, char *err, size_t err_size)
+{
+    return job_start_ex(app_dir, mount, cfg, 0, DLC_KEYS_ONLY, NULL, 0, 0, err, err_size);
 }
 
 void job_abort(void)

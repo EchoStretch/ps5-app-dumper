@@ -947,6 +947,8 @@ function renderApps(){
           /* DLC installed, none mounted: say why there is nothing to dump instead of hiding the button */
           : dlcTotal(known) ? '<button class="mini" type="button" data-nodlc="' + dlcTotal(known) +
           '" data-dir="' + esc(a.dir) + '" style="margin-right:6px' + (dlcPacks(a.titleId) ? "" : ";opacity:.5") + '">Dump DLC</button>' : "") +
+        (!a.isPs4 ? '<button class="mini" type="button" data-keys="' + esc(a.dir) + '" title="Save the entitlement keys of this game\'s DLC to DLC-keys on the ' +
+          'destination drive, and dump nothing. A backup of a DLC can need its key, and after a factory reset the key is gone" style="margin-right:6px">Save DLC keys</button>' : "") +
         (known && state.canLaunch ? '<button class="mini" type="button" data-queue="' + esc(a.titleId) + '"></button>' : "") +
       '</div>' + (state.dlcPick === a.dir ? dlcPickPanel(a, known) : "") + '</div>';
   });
@@ -981,6 +983,12 @@ function renderApps(){
     el.addEventListener("click", function(e){
       e.stopPropagation();
       dumpDlcOnly(el, el.getAttribute("data-dlconly"));
+    });
+  });
+  Array.prototype.forEach.call(box.querySelectorAll("[data-keys]"), function(el){
+    el.addEventListener("click", function(e){
+      e.stopPropagation();
+      startDlcJob(el, {app: el.getAttribute("data-keys"), target: state.target, only: "keys"}, "Reading the DLC keys");
     });
   });
   Array.prototype.forEach.call(box.querySelectorAll("[data-nodlc]"), function(el){
@@ -1062,12 +1070,15 @@ function dumpDlcOnly(btn, dir){
   startDlcDump(btn, dir, null);
 }
 function startDlcDump(btn, dir, names, unlock){
-  if(whb.busy){ toast("A dump is running already.", "bad"); return; }
-  if(!state.target){ toast("Select a destination drive first.", "bad"); return; }
   var request = {app: dir, target: state.target, only: "dlc"};
   /* ten labels a parameter: the server takes neither one each nor long values */
   for(var i = 0; names && i < names.length; i += 10) request["d" + i / 10] = names.slice(i, i + 10).map(dlcLabel).join(".");
   if(unlock) request.unlock = 1;
+  startDlcJob(btn, request, "Dumping " + (names && names.length ? names.length + " " : "") + "DLC");
+}
+function startDlcJob(btn, request, said){
+  if(whb.busy){ toast("A dump is running already.", "bad"); return; }
+  if(!state.target){ toast("Select a destination drive first.", "bad"); return; }
   btn.disabled = true;
   post("/api/dump", request).then(function(d){
     whb.busy = true;
@@ -1076,7 +1087,7 @@ function startDlcDump(btn, dir, names, unlock){
     renderApps();
     renderJob(d.job);
     updateAction();
-    toast("Dumping " + (names && names.length ? names.length + " " : "") + "DLC", "ok");
+    toast(said, "ok");
   }).catch(function(e){ toast(e.message, "bad"); }).then(function(){ btn.disabled = false; });
 }
 

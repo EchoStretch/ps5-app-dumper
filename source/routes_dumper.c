@@ -287,7 +287,8 @@ static void handle_dump(whb_req_t *req)
     /* only=dlc: the DLC mounted with the title, next to a dump made before;
        d0, d1, ... pick some of them by their labels, several in each with
        dots between (a request holds 40 parameters and 4 KB, not a name each),
-       unlock=1 those that only unlock something */
+       unlock=1 those that only unlock something.
+       only=keys: nothing but the entitlement keys of its DLC */
     const char *only = whb_param(req, "only", "");
     const char *names[DLC_MAX];
     char lists[32][WHB_PARAM_MAX];
@@ -301,7 +302,8 @@ static void handle_dump(whb_req_t *req)
         picked = dlc_split_picks(lists[i], names, picked, DLC_MAX);
         if (picked < 0) { whb_send_error(req, 400, "too many DLC picked"); return; }
     }
-    int rc = strcmp(only, "dlc") == 0
+    int rc = strcmp(only, "keys") == 0 ? job_start_keys(app, target, &cfg, err, sizeof(err))
+           : strcmp(only, "dlc") == 0
            ? job_start_dlc(app, target, &cfg, names, picked, whb_param_int(req, "unlock", 0), err, sizeof(err))
            : job_start(app, target, &cfg, whb_param_int(req, "overwrite", 0), err, sizeof(err));
 

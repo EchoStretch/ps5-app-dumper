@@ -83,6 +83,10 @@ int  job_start_dlc(const char *app_dir, const char *mount,
                    const dumper_config_t *cfg, const char *const *names, int count, int unlock,
                    char *err, size_t err_size);
 
+/* Saves the entitlement keys of a running PS5 title's DLC to DLC-keys/ where
+   its dumps go, and dumps nothing. Same returns as job_start. */
+int  job_start_keys(const char *app_dir, const char *mount, const dumper_config_t *cfg, char *err, size_t err_size);
+
 /* Asks the running job to stop. The copy routines look for this between
    blocks, so it takes effect within moments even inside a huge file. */
 void job_abort(void);

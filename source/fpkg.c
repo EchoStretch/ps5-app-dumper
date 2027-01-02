@@ -26,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include <unistd.h>
 
 #include "dlc_installed.h"
+#include "dlc_keys.h"
 #include "dlc_owned.h"
 #include "app_scan.h"
 #include "fpkg.h"
@@ -38,6 +39,7 @@ extern const size_t        fpkg_elf_len;
 
 #define ARGS_FILE   GPUDEC_WORK "/fpkg-args"
 #define CANCEL_FILE GPUDEC_WORK "/fpkg-cancel"
+#define KEYS_FILE   GPUDEC_WORK "/fpkg-keys"     /* the helper does not see a network share */
 /* It says something twice a second while it works; opening a large game or a
    slow drive's flush can take a while. */
 #define SILENT_MAX  600
@@ -350,7 +352,7 @@ static int run(const char *const *args, int count, gpudec_step_t step, char *out
                 more = 0;
             } else if (sscanf(line, "OK %llu %n", &done, &at) >= 1 && at) {
                 owned_count = done;
-                if (strcmp(args[0], "owned")) write_log(g_log_path, "Package: %llu MB, %s", done >> 20, line + at);
+                if (strcmp(args[0], "owned") && strcmp(args[0], "keys")) write_log(g_log_path, "Package: %llu MB, %s", done >> 20, line + at);
                 if (out) snprintf(out, out_size, "%s", line + at);
                 rc = 0;
                 more = 0;
@@ -420,12 +422,16 @@ int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *
     char made[1000] = "";
     if (!file_exists(ENTITLEMENTS)) { snprintf(err, err_size, "the console has no list of them"); return -1; }
     mkdirs(dlc);
-    const char *args[4 + DLC_MAX] = { "owned", dlc, ENTITLEMENTS, title_id };
+    unlink(KEYS_FILE);
+    const int keys = dlc_keys_save(KEYS_FILE) > 0 ? 2 : 0;
+    const char *all[6 + DLC_MAX] = { "keys", KEYS_FILE, "owned", dlc, ENTITLEMENTS, title_id };
+    const char **args = all + 2;
     dlc_installed_t *have = calloc(DLC_MAX, sizeof(*have));
     const int n = have ? dlc_installed(title_id, have, DLC_MAX) : 0;
     for (int i = 0; i < n; i++) args[4 + i] = have[i].label;
     owned_count = 0;
-    const int rc = run(args, 4 + n, step, made, sizeof(made), err, err_size);
+    const int rc = run(args - keys, 4 + n + keys, step, made, sizeof(made), err, err_size);
+    unlink(KEYS_FILE);
     free(have);
     if (rc != 0) return -1;
     return (int)owned_count;
@@ -441,6 +447,15 @@ int fpkg_dlc_there(const char *dlc, const char *name)
     char p[1100];
     dlc_package(dlc, name, p, sizeof(p));
     return file_exists(p);
+}
+
+/* "<content id>-ac", whose last 16 before that are the label. */
+static const char *dlc_key(const char *name)
+{
+    char label[17];
+    if (strlen(name) < 36) return NULL;
+    snprintf(label, sizeof(label), "%.16s", name + 20);
+    return dlc_keys_of(label);
 }
 
 static int pack_dlc(const char *dest, const char *title_id, const char *name, const char *dlc, int empty,
@@ -463,8 +478,9 @@ static int pack_dlc(const char *dest, const char *title_id, const char *name, co
     mkdirs(loose);
     mkdirs(dlc);
     dump_dlc_metadata(title_id, name, loose);
-    const char *args[] = { is_ps5(title_id) ? "addon-ps5" : "addon", part, dlc, mount, loose };
-    const int rc = run(args, 5, step, NULL, 0, err, err_size);
+    const char *key = is_ps5(title_id) ? dlc_key(name) : NULL;
+    const char *all[] = { "key", key, is_ps5(title_id) ? "addon-ps5" : "addon", part, dlc, mount, loose };
+    const int rc = run(key ? all : all + 2, key ? 7 : 5, step, NULL, 0, err, err_size);
     unlink(part);
     dump_remove_tree(loose);
     sums_forget(loose);     /* they are no part of a dump */

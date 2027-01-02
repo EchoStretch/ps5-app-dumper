@@ -36,6 +36,8 @@ typedef void (*row_fn)(const db_t *db, const field_t *f, int n, void *ctx);
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
 static owned_t *g_list;
 static int      g_count, g_read;
+static char   (*g_keyed)[37];           /* of any kind: Sony's has an entitlement key */
+static int      g_keyed_count;
 static time_t   g_mtime;
 static off_t    g_size;
 
@@ -131,6 +133,29 @@ static int find_columns(const field_t *sql, int at[COLUMNS])
     return found == COLUMNS;
 }
 
+static int has_key(const field_t *json)
+{
+    static const char name[] = "\"entitlementKeyFlag\"";
+    const char *s = (const char *)json->at, *const end = s + json->len;
+    for (; s + sizeof(name) - 1 < end; s++) {
+        if (memcmp(s, name, sizeof(name) - 1)) continue;
+        const char *v = s + sizeof(name) - 1;
+        while (v < end && strchr(" \t\r\n:", *v)) v++;
+        if (end - v >= 4 && !memcmp(v, "true", 4)) return 1;
+    }
+    return 0;
+}
+
+static void note_keyed(const field_t *id)
+{
+    for (int i = 0; i < g_keyed_count; i++) if (!memcmp(g_keyed[i], id->at, 36)) return;
+    char (*more)[37] = realloc(g_keyed, (size_t)(g_keyed_count + 1) * sizeof(*more));
+    if (!more) return;
+    g_keyed = more;
+    memcpy(g_keyed[g_keyed_count], id->at, 36);
+    g_keyed[g_keyed_count++][36] = '\0';
+}
+
 static void on_entitlement(const db_t *db, const field_t *f, int n, void *ctx)
 {
     const int *at = ctx;
@@ -138,6 +163,7 @@ static void on_entitlement(const db_t *db, const field_t *f, int n, void *ctx)
     for (int k = 0; k < COLUMNS; k++) if (at[k] >= n) return;
     const field_t *id = &f[at[ID]], *json = &f[at[JSON]];
     const int ps5 = is_word(&f[at[PACKAGE]], "PSAL");
+    if (is_text(id) && id->len == 36 && is_text(json) && number(&f[at[ACTIVE]]) == 1 && has_key(json)) note_keyed(id);
     if ((!ps5 && !is_word(&f[at[PACKAGE]], "PS4AL")) || number(&f[at[ACTIVE]]) != 1) return;
     if (!is_text(id) || id->len != 36 || !is_text(json)) return;
     for (int i = 0; i < g_count; i++) if (!memcmp(g_list[i].id, id->at, 36)) return;
@@ -186,7 +212,7 @@ static int read_all(void)
     if (got != (size_t)st.st_size || memcmp(b, "SQLite format 3", 16) || page < 512 || page & (page - 1)) { free(b); return -1; }
 
     for (int i = 0; i < g_count; i++) free(g_list[i].related);
-    g_count = 0;
+    g_count = g_keyed_count = 0;
     const db_t db = { b, got, page };
     size_t left = got / page;
     read_table(&db, 1, 0, &left, on_table, NULL);
@@ -217,4 +243,15 @@ int dlc_owned(const char *title_id, char (*out)[20], int max)
     }
     pthread_mutex_unlock(&g_mtx);
     return n;
+}
+
+int dlc_owned_keyed(const char *title_id, const char *label)
+{
+    int yes = 0;
+    pthread_mutex_lock(&g_mtx);
+    if (read_all() == 0)
+        for (int i = 0; i < g_keyed_count && !yes; i++)
+            yes = !strncmp(g_keyed[i] + 7, title_id, 9) && !strcmp(g_keyed[i] + 20, label);
+    pthread_mutex_unlock(&g_mtx);
+    return yes;
 }
