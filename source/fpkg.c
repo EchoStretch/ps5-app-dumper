@@ -466,18 +466,21 @@ int fpkg_finish(const char *work, const char *dest, const char *title_id, const 
     return -1;
 }
 
-int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *err, size_t err_size)
+int fpkg_owned(const char *dlc, const char *there, const char *title_id, gpudec_step_t step, char *err, size_t err_size)
 {
     char made[1000] = "";
     if (!file_exists(ENTITLEMENTS)) { snprintf(err, err_size, "the console has no list of them"); return -1; }
     mkdirs(dlc);
     unlink(KEYS_FILE);
     const int keys = dlc_keys_save(KEYS_FILE) > 0 ? 2 : 0;
-    const char *all[6 + DLC_MAX] = { "keys", KEYS_FILE, "owned", dlc, ENTITLEMENTS, title_id };
+    const char *all[6 + 2 * DLC_MAX] = { "keys", KEYS_FILE, "owned", dlc, ENTITLEMENTS, title_id };
     const char **args = all + 2;
     dlc_installed_t *have = calloc(DLC_MAX, sizeof(*have));
-    const int n = have ? dlc_installed(title_id, have, DLC_MAX) : 0;
+    int n = have ? dlc_installed(title_id, have, DLC_MAX) : 0;
     for (int i = 0; i < n; i++) args[4 + i] = have[i].label;
+    static char small[DLC_MAX][37];
+    const int owned = dlc_owned_small(title_id, small, DLC_MAX);
+    for (int i = 0; i < owned; i++) if (fpkg_dlc_there(there, small[i])) args[4 + n++] = small[i] + 20;
     owned_count = 0;
     const int rc = run(args - keys, 4 + n + keys, step, made, sizeof(made), err, err_size);
     unlink(KEYS_FILE);

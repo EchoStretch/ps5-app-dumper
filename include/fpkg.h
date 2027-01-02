@@ -96,8 +96,10 @@ int fpkg_dlc_empty(const char *dest, const char *title_id, const char *name, con
 
 /* Makes the packages of the DLC that hold no files and only unlock what the
    game has: those the console's account owns. Returns how many, -1 and why.
-   Those with files that are not installed are named in the log. */
-int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *err, size_t err_size);
+   Those with files that are not installed are named in the log, but a PS5 one too
+   small to hold any gets a package as well, unless there is one in there: that
+   may have been made of the installed DLC. */
+int fpkg_owned(const char *dlc, const char *there, const char *title_id, gpudec_step_t step, char *err, size_t err_size);
 
 /* For dumps into folders, which may be on a network share the package writer
    does not see: the packages above are made in a folder on the console, and

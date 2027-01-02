@@ -91,7 +91,10 @@ int main(void)
     assert(!dlc_owned_keyed("PPSA00001", "RETURNED00000001"));
     assert(!dlc_owned_keyed("PPSA00002", "REALKEY000000001"));
     char own[8][20];
-    assert(dlc_owned("PPSA00001", own, 8) == 2);        /* as before: active and without files */
+    assert(dlc_owned("PPSA00001", own, 8) == 3);        /* active and without files, or too small for any */
+    char small[8][37];
+    assert(dlc_owned_small("PPSA00001", small, 8) == 1 && !strcmp(small[0], "UP0001-PPSA00001_00-SMALL00000000001"));
+    assert(dlc_owned_small("PPSA00002", small, 8) == 0);
 
     /* nothing known, nothing written */
     g_answer = "KEY NOKEY00000000001 2 4 -\nOK 1\n";

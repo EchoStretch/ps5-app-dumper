@@ -29,6 +29,10 @@ along with this program; see the file COPYING. If not, see
    again when it changed, and never written. */
 int dlc_owned(const char *title_id, char (*out)[20], int max);
 
+/* Those of a PS5 title among them that Sony's list does not call unlock-only, but
+   whose package is too small to hold files: their content ids. */
+int dlc_owned_small(const char *title_id, char (*out)[37], int max);
+
 /* 1 when that list says this DLC of the title, of whatever kind, has an
    entitlement key. */
 int dlc_owned_keyed(const char *title_id, const char *label);

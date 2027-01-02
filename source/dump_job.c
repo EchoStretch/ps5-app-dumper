@@ -270,7 +270,7 @@ static int dump_owned_dlc(const job_request_t *req, const char *dlc)
         return 0;
     }
     const char *at = unlock_dir(req, dlc, stage, sizeof(stage));
-    const int n = fpkg_owned(at, req->app.title_id, set_step, why, sizeof(why));
+    const int n = fpkg_owned(at, dlc, req->app.title_id, set_step, why, sizeof(why));
     if (n < 0) write_log(g_log_path, "DLC: those without files are left out, %s", why);
     return unlock_done(req, at, dlc, n > 0 ? n : 0);
 }

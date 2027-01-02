@@ -43,6 +43,14 @@ void dump_dlc_metadata(const char *a, const char *b, const char *c) { (void)a; (
 void sums_forget(const char *p) { (void)p; }
 const char *dlc_keys_of(const char *l) { (void)l; return NULL; }
 int dlc_keys_save(const char *p) { (void)p; return 0; }
+/* owned, not installed and too small to hold files */
+int dlc_owned_small(const char *t, char (*out)[37], int max)
+{
+    (void)t; (void)max;
+    strcpy(out[0], "UP0000-PPSA00001_00-ARMOR00000000001");
+    strcpy(out[1], "UP0000-PPSA00001_00-ARMOR00000000009");
+    return 2;
+}
 
 /* What the helper is told, from its file. */
 static char g_told[2000];
@@ -147,6 +155,12 @@ int main(void)
         run(game, 2, NULL, NULL, 0, err, sizeof(err));
         assert(!strcmp(g_told, "finish-ps5\nx\n"));
     }
+    /* one that is packed already is left alone: that may be the better one */
+    fpkg_dlc_titles(0);
+    f = fopen("list", "w");
+    fclose(f);
+    assert(fpkg_owned("stage", "dlc", "PPSA00001", NULL, err, sizeof(err)) == -1);
+    assert(!strcmp(g_told, "owned\nstage\nlist\nPPSA00001\nARMOR00000000001\n"));
     puts("dlc names: ok");
     return 0;
 }

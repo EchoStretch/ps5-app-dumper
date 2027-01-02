@@ -26,10 +26,13 @@ along with this program; see the file COPYING. If not, see
 
 #include "dlc_owned.h"
 
+/* as Dump Forge's entitlements.rs: a PS5 DLC without files is 1.0 to 1.5 MB, most of it the icon */
+#define EMPTY_MAX 0x170000
+
 #define FIELDS 24       /* a row's first columns, more than it has */
 
 typedef struct { int kind; const uint8_t *at; size_t len; } field_t;
-typedef struct { char id[37]; int ps5; char *related; } owned_t;
+typedef struct { char id[37]; int ps5, small; char *related; } owned_t;
 typedef struct { const uint8_t *b; size_t size, page; } db_t;
 typedef void (*row_fn)(const db_t *db, const field_t *f, int n, void *ctx);
 
@@ -146,6 +149,23 @@ static int has_key(const field_t *json)
     return 0;
 }
 
+/* The size of Sony's package, 0 when it is not told. */
+static uint64_t package_size(const field_t *json)
+{
+    static const char name[] = "\"packageFileSize\"";
+    const char *s = (const char *)json->at, *const end = s + json->len;
+    uint64_t most = 0;
+    for (; s + sizeof(name) - 1 < end; s++) {
+        if (memcmp(s, name, sizeof(name) - 1)) continue;
+        const char *v = s + sizeof(name) - 1;
+        uint64_t size = 0;
+        while (v < end && strchr(" \t\r\n:", *v)) v++;
+        for (; v < end && *v >= '0' && *v <= '9' && size < 1ull << 50; v++) size = size * 10 + (uint64_t)(*v - '0');
+        if (size > most) most = size;
+    }
+    return most;
+}
+
 static void note_keyed(const field_t *id)
 {
     for (int i = 0; i < g_keyed_count; i++) if (!memcmp(g_keyed[i], id->at, 36)) return;
@@ -162,7 +182,8 @@ static void on_entitlement(const db_t *db, const field_t *f, int n, void *ctx)
     (void)db;
     for (int k = 0; k < COLUMNS; k++) if (at[k] >= n) return;
     const field_t *id = &f[at[ID]], *json = &f[at[JSON]];
-    const int ps5 = is_word(&f[at[PACKAGE]], "PSAL");
+    const uint64_t size = is_word(&f[at[PACKAGE]], "PSAC") && is_text(json) ? package_size(json) : 0;
+    const int small = size && size <= EMPTY_MAX, ps5 = small || is_word(&f[at[PACKAGE]], "PSAL");
     if (is_text(id) && id->len == 36 && is_text(json) && number(&f[at[ACTIVE]]) == 1 && has_key(json)) note_keyed(id);
     if ((!ps5 && !is_word(&f[at[PACKAGE]], "PS4AL")) || number(&f[at[ACTIVE]]) != 1) return;
     if (!is_text(id) || id->len != 36 || !is_text(json)) return;
@@ -175,6 +196,7 @@ static void on_entitlement(const db_t *db, const field_t *f, int n, void *ctx)
     memcpy(o->id, id->at, 36);
     o->id[36] = '\0';
     o->ps5 = ps5;
+    o->small = small;
     o->related = NULL;
     /* A PS4 DLC may carry the title id of another edition. On the PS5 other
        games are related too, whose DLC are not this one's. */
@@ -254,4 +276,15 @@ int dlc_owned_keyed(const char *title_id, const char *label)
             yes = !strncmp(g_keyed[i] + 7, title_id, 9) && !strcmp(g_keyed[i] + 20, label);
     pthread_mutex_unlock(&g_mtx);
     return yes;
+}
+
+int dlc_owned_small(const char *title_id, char (*out)[37], int max)
+{
+    int n = 0;
+    pthread_mutex_lock(&g_mtx);
+    if (read_all() == 0)
+        for (int i = 0; i < g_count && n < max; i++)
+            if (g_list[i].small && !strncmp(g_list[i].id + 7, title_id, 9)) memcpy(out[n++], g_list[i].id, sizeof(out[0]));
+    pthread_mutex_unlock(&g_mtx);
+    return n;
 }
