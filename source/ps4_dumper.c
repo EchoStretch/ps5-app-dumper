@@ -25,7 +25,9 @@ along with this program; see the file COPYING. If not, see
 #include <pthread.h>
 
 #include "ps4_dumper.h"
+#include "ps4_parts.h"
 #include "ps4_pkg.h"
+#include "ps5_dumper.h"
 #include "utils.h"
 
 extern int decrypt_all(const char *src_game, const char *dst_game,
@@ -85,6 +87,14 @@ static void copy_meta_file(const char *tmpl, const char *title_id,
         if (!file_exists(src)) snprintf(src, sizeof(src), tmpl, title_id);
     }
 
+    /* A game without trophies has no npbind.dat. Copying it anyway would put it
+       on the checksum list as FAILED, and such a dump cannot be resumed. Where the
+       package did have one, that is encrypted, and the clear copy is missing. */
+    if (!file_exists(src) && !file_exists(dst)) {
+        write_log(logpath, "Info: this title has no %s", fname);
+        return;
+    }
+
     if (fs_copy_file(src, dst) == 0) {
         write_log(logpath, "Copied meta: %s", dst);
     } else {
@@ -96,7 +106,7 @@ static void copy_meta_file(const char *tmpl, const char *title_id,
 /*  Extract PFS image with progress                                  */
 /* ----------------------------------------------------------------- */
 static int extract_pfs_image(const char *pfs_path, const char *dst_dir,
-                             const char *type, const char *logpath)
+                             const char *type, const pfs_holes_t *holes, const char *logpath)
 {
     if (!file_exists(pfs_path)) {
         write_log(logpath, "Info: No %s pfs_image.dat found: %s", type, pfs_path);
@@ -122,7 +132,7 @@ static int extract_pfs_image(const char *pfs_path, const char *dst_dir,
         progress_thread = 0;
     }
 
-    if (unpfs(pfs_path, dst_dir, pfs_progress) != 0) {
+    if (unpfs_partial(pfs_path, dst_dir, pfs_progress, holes) != 0) {
         write_log(logpath, "ERROR: unpfs failed for %s: %s", type, pfs_path);
         progress_thread_run = 0;
         if (progress_thread) pthread_join(progress_thread, NULL);
@@ -175,6 +185,18 @@ static int decrypt_if_needed(const char *sandbox_root, const char *title_id,
 /* ----------------------------------------------------------------- */
 /*  Main dump function                                               */
 /* ----------------------------------------------------------------- */
+int ps4_trophies_locked = 0;
+
+static int is_clear_trophy(const char *path)
+{
+    unsigned char m[4] = {0};
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    const size_t n = fread(m, 1, sizeof(m), f);
+    fclose(f);
+    return n == sizeof(m) && !memcmp(m, "\xdc\xa2\x4d\x00", sizeof(m));
+}
+
 int dump_ps4_cusa_app_real(
     const char *title_id_param,
     const char *app_folder,
@@ -263,7 +285,7 @@ int dump_ps4_cusa_app_real(
         snprintf(pfs_path, sizeof(pfs_path), "%s/%s-app0-nest/pfs_image.dat", sandbox_root, title_id);
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found app PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
-            extract_pfs_image(pfs_path, dst_app, "app", logpath);
+            extract_pfs_image(pfs_path, dst_app, "app", ps4_parts_holes(0), logpath);
             if (copy_stalled) return -1;
         } else {
             write_log(logpath, "No app PFS found: %s", pfs_path);
@@ -307,7 +329,7 @@ int dump_ps4_cusa_app_real(
         snprintf(pfs_path, sizeof(pfs_path), "%s/%s-patch0-nest/pfs_image.dat", sandbox_root, title_id);
         if (file_exists(pfs_path)) {
             write_log(logpath, "Found patch PFS (PKG: %s): %s", pkg_existed ? "YES" : "NO", pfs_path);
-            extract_pfs_image(pfs_path, dst_pat, "patch", logpath);
+            extract_pfs_image(pfs_path, dst_pat, "patch", ps4_parts_holes(1), logpath);
             if (copy_stalled) { spelling_end(); return -1; }
         } else {
             write_log(logpath, "No patch PFS found: %s", pfs_path);
@@ -320,7 +342,8 @@ int dump_ps4_cusa_app_real(
     spelling_end();
 
     /* === Trophy Copy === */
-    char npwr_id[32] = {0};
+    /* The package holds these encrypted; the console keeps a clear copy of each
+       set it has registered. */
     const char *npbind_path = NULL;
     char npbind_local[1024];
 
@@ -331,36 +354,50 @@ int dump_ps4_cusa_app_real(
         if (file_exists(npbind_local)) npbind_path = npbind_local;
     }
 
-    if (npbind_path && read_npwr_id(npbind_path, npwr_id, sizeof(npwr_id)) == 0 && npwr_id[0]) {
+    ps4_trophies_locked = 0;
+    struct npbind_set sets[32];
+    int n_sets = npbind_path ? read_npbind_sets(npbind_path, sets, 32) : 0;
+    if (npbind_path && !n_sets && read_npwr_id(npbind_path, sets[0].id, sizeof(sets[0].id)) == 0 && sets[0].id[0]) {
+        sets[0].number = 0;
+        n_sets = 1;
+    }
+
+    for (int i = 0; i < n_sets; i++) {
         char src_t[512];
-        snprintf(src_t, sizeof(src_t), "/user/trophy/conf/%s/TROPHY.TRP", npwr_id);
+        snprintf(src_t, sizeof(src_t), "/user/trophy/conf/%s/TROPHY.TRP", sets[i].id);
+        write_log(logpath, "NPWR ID: %s (trophy%02d)", sets[i].id, sets[i].number);
 
-        write_log(logpath, "NPWR ID: %s", npwr_id);
-
-        if (file_exists(src_t)) {
-            if (dst_app[0]) {
-                char dst_dir[512], dst_file[512];
-                snprintf(dst_dir, sizeof(dst_dir), "%s/sce_sys/trophy", dst_app);
-                snprintf(dst_file, sizeof(dst_file), "%s/trophy00.trp", dst_dir);
-                mkdirs(dst_dir);
-                if (copy_file_track(src_t, dst_file) == 0) {
-                    write_log(logpath, "Copied trophy to APP: %s", dst_file);
-                }
-            }
-            if (dst_pat[0]) {
-                char dst_dir[512], dst_file[512];
-                snprintf(dst_dir, sizeof(dst_dir), "%s/sce_sys/trophy", dst_pat);
-                snprintf(dst_file, sizeof(dst_file), "%s/trophy00.trp", dst_dir);
-                mkdirs(dst_dir);
-                if (copy_file_track(src_t, dst_file) == 0) {
-                    write_log(logpath, "Copied trophy to PATCH: %s", dst_file);
-                }
-            }
+        if (!file_exists(src_t)) {
+            char in_app[1200], in_pat[1200];
+            snprintf(in_app, sizeof(in_app), "%s/sce_sys/trophy/trophy%02d.trp", dst_app, sets[i].number);
+            snprintf(in_pat, sizeof(in_pat), "%s/sce_sys/trophy/trophy%02d.trp", dst_pat, sets[i].number);
+            /* a fake-signed package holds them in the clear */
+            if ((dst_app[0] && is_clear_trophy(in_app)) || (dst_pat[0] && is_clear_trophy(in_pat))) continue;
+            write_log(logpath, "WARNING: %s is not registered on this console, so trophy%02d.trp "
+                      "stays encrypted. Start the game once, then dump it again.", sets[i].id, sets[i].number);
+            ps4_trophies_locked++;
+            continue;
+        }
+        const char *dst[2] = { dst_app, dst_pat };
+        for (int d = 0; d < 2; d++) {
+            if (!dst[d][0] || (d && !strcmp(dst_app, dst_pat))) continue;
+            char dst_dir[1100], dst_file[1200];
+            snprintf(dst_dir, sizeof(dst_dir), "%s/sce_sys/trophy", dst[d]);
+            snprintf(dst_file, sizeof(dst_file), "%s/trophy%02d.trp", dst_dir, sets[i].number);
+            mkdirs(dst_dir);
+            if (copy_file_track(src_t, dst_file) == 0)
+                write_log(logpath, "Copied trophy to %s: %s", d ? "PATCH" : "APP", dst_file);
+            else
+                write_log(logpath, "WARNING: could not copy %s to %s", src_t, dst_file);
         }
     }
 
-    write_log(logpath, "Dump complete - split=%d", g_split_mode);
-    printf_notification("Dump complete: %s", title_id);
+    /* the caller goes on with a package or the decryption, and says when it is over */
+    const int more = unpfs_loose || (do_decrypt && gpudec_available());
+    write_log(logpath, "%s - split=%d", more ? "Files copied" : "Dump complete", g_split_mode);
+    if (unpfs_loose) printf_notification("Not finished yet: %s\nThe package is made next.\nKeep the game open.", title_id);
+    else if (more)   printf_notification("Files copied: %s\nDecrypting is next.\nKeep the game open.", title_id);
+    else             printf_notification("Dump complete: %s", title_id);
     return 0;
 }
 
@@ -406,6 +443,16 @@ int dump_ps4_cusa_app(
         return -1;
     }
     g_split_mode = old_split & have;    /* 0, all in one folder, stays 0 */
+
+    if (ps4_parts_load(app_folder, patch_folder, g_split_mode) != 0) {
+        write_log(g_log_path, "Parts of %s were never installed, and it cannot be told which files those are", app_folder);
+        if (gpudec_available()) {
+            g_split_mode = old_split;
+            return DUMP_PARTS_UNKNOWN;
+        }
+    }
+    if (ps4_parts_left_out())
+        write_log(g_log_path, "%d files are of chunks this console never installed, they are left out", ps4_parts_left_out());
 
     int ret = dump_ps4_cusa_app_real(title_id, app_folder, patch_folder, usb_path,
                                      do_decrypt, do_elf2fself, do_backport);

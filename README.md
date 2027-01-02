@@ -41,9 +41,32 @@ Before a dump starts, single or queued, its size is compared with the free space
 
 **Already dumped:** a title with a finished dump anywhere the *Dumps* page looks carries a **DUMPED** badge, one with only a dump that was cut short **UNFINISHED**; hover it for the folder.
 
-**Installing:** a title the console is still downloading shows **INSTALLING nn%** and cannot be dumped yet - a dump would have holes. Below 100 % for good is normal: the console only fetches the PlayGo chunks it wants (its languages and region), and such a title shows how many and is dumped as it is. Files of chunks that were never fetched are left out, as reading them can hang the console; when it cannot be told which files those are, 14.10 refuses the dump. Whether an install is still running is told by the install bitmap changing; the shell's PlayGo status is only trusted for which chunks are wanted, since it is not always updated after an install.
+**Installing:** a title the console is still downloading shows **INSTALLING nn%** and cannot be dumped yet - a dump would have holes. Below 100 % for good is normal: the console only fetches the PlayGo chunks it wants (its languages and region), and such a title shows how many and is dumped as it is. Files of chunks that were never fetched are left out, as reading them can hang the console; for a PS4 game its update is looked at as well. When it cannot be told which files those are, 14.xx refuses the dump. Whether an install is still running is told by the install bitmap changing; the shell's PlayGo status is only trusted for which chunks are wanted, since it is not always updated after an install.
 
-**DLC:** every title shows how many DLC are installed for it; hover the badge for their names and sizes. Most of them only unlock content that is in the game already - the console never mounts those, there is nothing to dump, and they keep working for a dump started on the same console. DLC with content of their own are mounted while the game runs and are dumped with it, each as a folder of its own next to the game's (`dump_dlc`, on by default). **Dump DLC** on the running game's card dumps them alone, next to a dump made before: with one it starts at once, with several (or one that is dumped already) a list on the card picks which; a picked DLC that is there already is replaced.
+**DLC:** every title shows how many DLC it has: those installed, and with *Unlock-only DLC* on **Licensed** also those you own that only unlock something, installed or not. Hover the badge for their names. Most of them only unlock content that is in the game already - the console never mounts those, so there are no files to dump, and they keep working for a dump started on the same console. For other consoles they become small packages, see *DLC that only unlock something*. DLC with content of their own are mounted while the game uses them - some only in a certain part of it - and are dumped with it, each as a folder of its own next to the game's (`dump_dlc`, on by default). **Dump DLC** on the running game's card dumps them alone, next to a dump made before: with one it starts at once, with several (or one that is dumped already) a list on the card picks which; a picked DLC that is there already is replaced. The list has one entry for all DLC that only unlock something.
+
+**DLC that only unlock something** get a small package to install each when the console lists them as owned (*Unlock-only DLC* on **Licensed**, the default; **None** makes no such packages), also when the game is dumped as a folder: they go to `[Game]-[CUSA01234]/DLC/<content id>.pkg` next to the dump. For that the console's licence database is read, never changed; choose **None** if it causes trouble on your firmware. An installed DLC whose package is empty gets one as well: the game never mounts those. These packages are new and not tested in a game yet. They are made on the console and then copied, so a network share works as destination of a folder dump.
+
+**DLC keys:** a DLC can have an *entitlement key* that the game asks for, and then a package without the right one installs but unlocks nothing. Only the console has it, in the licence of whoever owns the DLC, so **save the keys before a factory reset**: start the game, wait for its title screen and press **Save DLC keys**. They go to `DLC-keys/<title id>.txt` on the destination drive. On 14.10 every dump with DLC does the same, and puts the keys into the packages it makes; on other firmwares that is off until it is proven there (*Read DLC keys*), and a dump uses the keys saved before. A DLC that is not installed and that Sony does not list as unlock-only is packed too when its key is known and its size says that it is empty; the log tells so, as only the size does. A PS5 DLC without files whose key is not known gets no package, with a warning in the log. A key of all zeros is used as the console tells it, and the log says so.
+
+A DLC package that is not Sony's **hides the real key**, even after it was deleted, so save a game's keys before you install one. The dumper says when that is the case and does not take such a key for the real one. Most PS4 games never ask for a key; a PS4 DLC without files whose key is not known gets its package all the same, with a warning.
+
+**Packages (fPKG):** with *PS4 output* or *PS5 output* set to **fPKG** a game is dumped straight into a package to install, instead of a folder. The package is written while the game runs, without an uncompressed copy, so it takes about the space of the installed game. The game is closed for decrypting, then the executables are added and the package is checked. What comes with it:
+
+    [Game]-[CUSA01234]/
+        [Game]-[CUSA01234].pkg
+        Updates/[Game]-[CUSA01234]-[v01.01].pkg
+        DLC/UP0000-CUSA01234_00-SOMEDLC000000000.pkg
+
+A game with neither is just the `.pkg`. Good to know:
+
+* **Updates:** a PS4 update is merged into the game's package, or one of its own with *PS4 update* on **Separate**. That one only goes over the game package from the same dump, so keep the two together. A PS5 update is always merged: the console does not keep it apart.
+* **DLC** become packages too. One that cannot be packed, with an encrypted executable for example, is dumped as a folder.
+* **DLC with files that are not mounted** are left out, with a warning that names them: some games mount one only in the part that uses it. Open that part, then use **Dump DLC**. Owned DLC that are not installed are named in the log.
+* It needs *Decrypt executables*, always signs them as FSELF, and cannot write to a network share.
+* A PS4 game that is only partly installed is refused. For a PS5 game the missing files are left out, and it may still list languages it has no files for.
+* Interrupted while decrypting? Start the game and the dump again, and it goes on from there.
+* The packages install on a console with kstuff loaded. **Tested on 14.10 only**, with PS4 and PS5 games. On 14.42 a PS5 game's eboot.bin stays encrypted, so there is no package of one. Keep the original until the package has proven itself.
 
 **When the payload is not running:** the PS5 browser keeps a copy of the page (HTML5 application cache), so the home-screen shortcut opens it even then. The page says that the dumper is not running and reconnects by itself once it is. If Payload Manager (pldmgr) is running on the console and has a ps5-app-dumper ELF in its payload list (any file name starting with `ps5-app-dumper`), the page offers a button that asks it to start the dumper. Nothing depends on this: without pldmgr the button simply is not there. After updating the payload the cached page refreshes itself on the next visit.
 
@@ -204,10 +227,18 @@ Every dump leaves a small `<folder>.dump-info.json` next to its folder: the titl
 | `dump_subdir` | `homebrew/ps5-app-dumper/dumps` | Folder below a drive or network share that receives the dump |
 | `dump_subdir_console` | `homebrew/ps5-app-dumper/dumps` | The same below `/data`, when dumping to the console itself |
 | `queue_delay` | `30` | Seconds a queued title gets to load before its dump starts, 5-600 |
+| `dlc_keys` | `2` | Whether a dump reads the keys of the game's DLC: `2` only on 14.10, where it is proven, `1` on any firmware, `0` never. *Save DLC keys* works either way |
+| `mount_dlc` | `0` | **Experimental.** Mount installed DLC with files that the game has not mounted, dump them and unmount them, one at a time. Worked for both DLC of Kingdom Hearts 1.5+2.5 on 14.10. The game crashed once around closing it afterwards (CE-108255-1), and not again in five tries to repeat that, a full dump among them. Tried with that one game only: save first, and close the game before you play on |
+| `dlc_titles` | `0` | Name DLC packages by their title, `[Armor Midgar Bangle Mk. II]-[PPSA08666].pkg`, instead of their content id. Where two DLC have the same title, one has its label behind the name. Packages named either way are recognised |
 | `folder_titles` | `1` | Put the game's title behind its dump folders' names, `PPSA01325-app0_ASTRO's_PLAYROOM`; spaces become `_`, characters a file system may refuse are left out. Dumps named either way are recognised |
 | `enable_decrypter` | `1` | Decrypt SELF/SPRX files while dumping |
 | `enable_elf2fself` | `0` | Re-sign decrypted executables as FSELF |
 | `enable_backport` | `0` | Patch SDK versions down — advanced, may break the dump |
+| `ps4_fpkg` | `0` | PS4 games become a package to install instead of a folder; `split` and `enable_elf2fself` do not apply then |
+| `ps4_update_apart` | `0` | With `ps4_fpkg`: the update is a package of its own instead of merged |
+| `ps5_fpkg` | `0` | PS5 games become a package to install, the update always merged; `enable_elf2fself` does not apply then |
+| `dump_dlc` | `1` | Dump the DLC mounted with a title along with it |
+| `unlock_dlc` | `1` | With packages as output and `dump_dlc`: also make packages of owned DLC that hold no files. `0` leaves the console's licence database alone |
 | `ps4_backport_level` | `4` | PS4 SDK target, 1-6 |
 | `ps5_backport_level` | `1` | PS5 SDK target, 1-10 |
 | `enable_logging` | `1` | Write `logs/dumper.log` and one log per dump in the data folder |
@@ -245,6 +276,8 @@ or from the toast of a build that let them in.
 * PS5 Payload SDK (John Tornblom / pacbrew-repo): [https://github.com/ps5-payload-dev/pacbrew-repo](https://github.com/ps5-payload-dev/pacbrew-repo)
 * PS5-SELF-Pager ( By Idlesauce): [https://github.com/idlesauce/ps5-self-pager](https://github.com/idlesauce/ps5-self-pager)
 * 14.10 decryption, copy checksums and the dump checker: zefie, written with Claude
+* fPKG writer: PS5 Dump Forge, GPL-3.0-or-later (By quer3q, with changes by zefie): [https://github.com/quer3q/ps5-dump-forge](https://github.com/quer3q/ps5-dump-forge)
+* ps5-entitlement-dumper, how a DLC's key is asked for, GPL-3.0 (By MangoScango): [https://github.com/MangoScango/ps5-entitlement-dumper](https://github.com/MangoScango/ps5-entitlement-dumper)
 * PS5 HW Probe ( By alexmi256): [https://github.com/alexmi256/ps5-hw-probe](https://github.com/alexmi256/ps5-hw-probe)
 * galberik-userland ( By mja00): [https://github.com/mja00/galberik-userland](https://github.com/mja00/galberik-userland)
 * PS4-App-Dumper ( By Alazif @ Scene-Collective): [https://github.com/Scene-Collective/ps4-app-dumper](https://github.com/Scene-Collective/ps4-app-dumper)

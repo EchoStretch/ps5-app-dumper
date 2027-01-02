@@ -23,11 +23,15 @@ along with this program; see the file COPYING. If not, see
 #include <string.h>
 #include <pthread.h>
 
+#include "dlc_installed.h"
+#include "dlc_mount.h"
+#include "dlc_owned.h"
 #include "routes.h"
 #include "app_scan.h"
 #include "app_launch.h"
 #include "dump_job.h"
 #include "dump_queue.h"
+#include "fpkg.h"
 #include "dump_store.h"
 #include "gpudec.h"
 #include "dump_library.h"
@@ -168,7 +172,7 @@ static void handle_devices(whb_req_t *req)
         if (title_playgo_status(apps[i].title_id, &pg) != 0) memset(&pg, 0, sizeof(pg));
         sb_puts(&sb, ",\"dlc\":[");
         for (int k = 0; k < apps[i].dlc_count; k++) { if (k) sb_puts(&sb, ","); sb_json_str(&sb, apps[i].dlc[k]); }
-        sb_puts(&sb, "]");
+        sb_puts(&sb, apps[i].dlc_over ? "],\"dlcOver\":true" : "]");
         sb_printf(&sb, ",\"isPs4\":%s,\"hasIcon\":%s,\"media\":\"%s\",\"discIn\":%s,\"installed\":%d,\"installing\":%s,\"chunks\":[%d,%d,%d]}",
                   apps[i].is_ps4 ? "true" : "false",
                   apps[i].has_icon ? "true" : "false",
@@ -204,6 +208,8 @@ static void handle_devices(whb_req_t *req)
         job_dest_path(targets[i].mount, &cfg_now, dest, sizeof(dest));
 
         int n = dump_list_incomplete(dest, cut, DUMP_LIST_MAX);
+        const int folders_end = n;
+        n += fpkg_list(dest, cut + n, DUMP_LIST_MAX - n);
         for (int k = 0; k < n; k++) {
             /* the dump in progress is unfinished too, but not abandoned */
             job_status_t running;
@@ -224,8 +230,13 @@ static void handle_devices(whb_req_t *req)
             sb_puts(&sb, ",\"state\":");
             sb_json_str(&sb, cut[k].state);
             char folders[DUMP_FOLDERS_MAX][64];
+            char work[512];
+            dumper_config_t own = cfg_now;
+            fpkg_settings(&own, strncmp(cut[k].title_id, "CUSA", 4) == 0);
+            fpkg_work_dir(dest, cut[k].title_id, work, sizeof(work));
             sb_printf(&sb, ",\"resumable\":%s}", gpudec_available() && cfg_now.enable_decrypter &&
-                      dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders)
+                      (k >= folders_end ? own.fpkg && fpkg_begun(work) : !own.fpkg &&
+                      dump_resumable(dest, cut[k].title_id, strncmp(cut[k].title_id, "CUSA", 4) == 0, cfg_now.split, folders))
                       ? "true" : "false");
         }
     }
@@ -274,18 +285,26 @@ static void handle_dump(whb_req_t *req)
 
     char err[160] = {0};
     /* only=dlc: the DLC mounted with the title, next to a dump made before;
-       d0, d1, ... pick some of them by their pfsmnt names (one a parameter:
-       a name alone may take half of what a value holds) */
+       d0, d1, ... pick some of them by their labels, several in each with
+       dots between (a request holds 40 parameters and 4 KB, not a name each),
+       unlock=1 those that only unlock something.
+       only=keys: nothing but the entitlement keys of its DLC */
     const char *only = whb_param(req, "only", "");
     const char *names[DLC_MAX];
+    char lists[32][WHB_PARAM_MAX];
     int picked = 0;
-    for (; picked < DLC_MAX; picked++) {
+    for (int i = 0; i < 32; i++) {
         char key[8];
-        snprintf(key, sizeof(key), "d%d", picked);
-        if (!(names[picked] = whb_param(req, key, NULL))) break;
+        snprintf(key, sizeof(key), "d%d", i);
+        const char *list = whb_param(req, key, NULL);
+        if (!list) break;
+        snprintf(lists[i], sizeof(lists[i]), "%s", list);
+        picked = dlc_split_picks(lists[i], names, picked, DLC_MAX);
+        if (picked < 0) { whb_send_error(req, 400, "too many DLC picked"); return; }
     }
-    int rc = strcmp(only, "dlc") == 0
-           ? job_start_dlc(app, target, &cfg, names, picked, err, sizeof(err))
+    int rc = strcmp(only, "keys") == 0 ? job_start_keys(app, target, &cfg, err, sizeof(err))
+           : strcmp(only, "dlc") == 0
+           ? job_start_dlc(app, target, &cfg, names, picked, whb_param_int(req, "unlock", 0), err, sizeof(err))
            : job_start(app, target, &cfg, whb_param_int(req, "overwrite", 0), err, sizeof(err));
 
     if (rc == JOB_ERR_EXISTS) {
@@ -341,7 +360,10 @@ static void handle_dump_presence(whb_req_t *req)
     for (char *tok = strtok(list, ","); tok && n < QUEUE_MAX; tok = strtok(NULL, ",")) {
         if (strlen(tok) != 9) continue;
 
-        dump_presence_t there = dump_presence(dest, tok, strncmp(tok, "CUSA", 4) == 0, cfg.split);
+        dumper_config_t own = cfg;
+        const int is_ps4 = strncmp(tok, "CUSA", 4) == 0;
+        fpkg_settings(&own, is_ps4);
+        dump_presence_t there = fpkg_presence(dest, tok, is_ps4, &own);
         if (n++) sb_puts(&sb, ",");
         sb_json_str(&sb, tok);
         sb_printf(&sb, ":\"%s\"", there == DUMP_PRESENT ? "present"
@@ -369,7 +391,8 @@ static void handle_dump_delete(whb_req_t *req)
     char dest[384];
     job_dest_path(mount, &cfg, dest, sizeof(dest));
 
-    if (dump_remove_incomplete(dest, folder) != 0) {
+    const int package = !strncmp(folder, FPKG_WORK_PREFIX, strlen(FPKG_WORK_PREFIX));
+    if (package ? fpkg_discard(dest, folder + strlen(FPKG_WORK_PREFIX)) != 0 : dump_remove_incomplete(dest, folder) != 0) {
         whb_send_error(req, 409, "not an unfinished dump of this tool - nothing was deleted");
         return;
     }
@@ -569,6 +592,9 @@ static void handle_library(whb_req_t *req)
     if (!lib) { whb_send_error(req, 500, "out of memory"); return; }
 
     int count = library_scan(lib, LIBRARY_SCAN_MAX);
+    dumper_config_t cfg;
+    cfg_snapshot(&cfg);
+    struct { dlc_installed_t on[DLC_MAX]; char own[DLC_MAX][20]; } *dlc = calloc(1, sizeof(*dlc));
 
     sb_t sb;
     sb_init(&sb);
@@ -596,11 +622,26 @@ static void handle_library(whb_req_t *req)
                   lib[i].playgo.chunks, lib[i].playgo.wanted, lib[i].playgo.here);
         sb_puts(&sb, ",\"mountedFrom\":");
         sb_json_str(&sb, lib[i].mounted_from);
+        const int have = dlc && lib[i].addcont_count ? dlc_installed(lib[i].title_id, dlc->on, DLC_MAX) : 0;
         sb_puts(&sb, ",\"addcont\":[");
         for (int k = 0; k < lib[i].addcont_count; k++) {
             sb_puts(&sb, k ? ",{\"label\":" : "{\"label\":");
             sb_json_str(&sb, lib[i].addcont[k]);
-            sb_printf(&sb, ",\"bytes\":%llu}", (unsigned long long)lib[i].addcont_bytes[k]);
+            sb_printf(&sb, ",\"bytes\":%llu", (unsigned long long)lib[i].addcont_bytes[k]);
+            for (int e = 0; e < have; e++)
+                if (dlc->on[e].empty && !strcmp(dlc->on[e].label, lib[i].addcont[k])) sb_puts(&sb, ",\"empty\":true");
+            sb_puts(&sb, "}");
+        }
+        /* those without files that are owned but not installed: packages are
+           made of them as well. unlock_dlc = 0 leaves that list alone */
+        sb_puts(&sb, "],\"unlocks\":[");
+        const int own = dlc && cfg.unlock_dlc ? dlc_owned(lib[i].title_id, dlc->own, DLC_MAX) : 0;
+        for (int k = 0, any = 0; k < own; k++) {
+            int seen = 0;
+            for (int j = 0; j < lib[i].addcont_count && !seen; j++) seen = !strcmp(lib[i].addcont[j], dlc->own[k]);
+            if (seen) continue;
+            if (any++) sb_puts(&sb, ",");
+            sb_json_str(&sb, dlc->own[k]);
         }
         sb_puts(&sb, "]}");
     }
@@ -617,6 +658,7 @@ static void handle_library(whb_req_t *req)
               running ? "true" : "false",
               app_launch_probably_available() ? "true" : "false");
 
+    free(dlc);
     free(lib);
     whb_send_sb(req, 200, &sb);
 }

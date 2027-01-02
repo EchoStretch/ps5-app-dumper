@@ -76,4 +76,30 @@ typedef void (*pfs_progress_cb)(uint64_t copied, uint64_t total, const char *cur
 /* --------------------------------------------------------------------- */
 int unpfs(const char *pfs_path, const char *out_dir, pfs_progress_cb progress);
 
+/* 1: unpfs() copies sce_sys and the executables only, the rest goes straight
+   into a package (fpkg.h). */
+extern int unpfs_loose;
+
+/* The parts of an image that are not on the console, sorted, none next to
+   another. Reading there can hang for good. */
+typedef struct { uint64_t from, to; } pfs_hole_t;
+typedef struct {
+    pfs_hole_t *at;
+    int         count;
+    uint64_t    end;        /* how much of the image is known about */
+} pfs_holes_t;
+
+typedef struct {
+    uint64_t bytes;         /* of the files that are here */
+    int      left_out;      /* files that are not */
+    int      bad;           /* a file is here in part, or a folder's list is not: the holes are not this image's */
+} pfs_tally_t;
+
+/* Looks through the image without reading a file. holes NULL: all of it is
+   here. Returns 0, -1 when the image cannot be read. */
+int pfs_measure(const char *pfs_path, const pfs_holes_t *holes, pfs_tally_t *tally);
+
+/* unpfs() without the files that lie in a hole. */
+int unpfs_partial(const char *pfs_path, const char *out_dir, pfs_progress_cb progress, const pfs_holes_t *holes);
+
 #endif /* PFS_H */

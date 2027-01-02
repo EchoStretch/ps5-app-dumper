@@ -55,6 +55,19 @@ void selflist_note(const char *path, const void *first, size_t size)
     pthread_mutex_unlock(&g_mtx);
 }
 
+void selflist_drop(const char *path)
+{
+    pthread_mutex_lock(&g_mtx);
+    int i = 0;
+    while (i < g_count && strcmp(g_paths[i], path)) i++;
+    if (i < g_count) {
+        free(g_paths[i]);
+        g_count--;
+        memmove(&g_paths[i], &g_paths[i + 1], (size_t)(g_count - i) * sizeof(*g_paths));
+    }
+    pthread_mutex_unlock(&g_mtx);
+}
+
 int selflist_count(void) { return g_count; }
 int selflist_lost(void)  { return g_lost; }
 const char *selflist_at(int i) { return g_paths[i]; }

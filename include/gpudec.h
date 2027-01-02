@@ -49,6 +49,9 @@ static inline int gpudec_leave_out(unsigned fw, int ps5_self, uint64_t program)
     return gpudec_leaves_out(fw) && ps5_self && program >> 56 != 0x45;
 }
 
+/* 0x1410 for 14.10 */
+int console_firmware(void);
+
 /* 1 on a firmware the method may be used on */
 int gpudec_available(void);
 
@@ -90,7 +93,12 @@ static inline int gpudec_cut_off(uint64_t shoff, uint16_t shnum, uint16_t shents
    files; total 0 where that cannot be said. */
 typedef void (*gpudec_step_t)(const char *what, int done, int total);
 
-/* For a dump that was copied whole but not decrypted whole. Finds what is
+/* Has elfldr run a program; what it prints arrives on the socket this returns.
+   -1 and why when it could not be started. */
+int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t err_size);
+
+/* For a dump that was copied whole but not decrypted whole, and for a new one of
+   a game with files that are not on the console. Finds what is
    encrypted still or does not match the SHA-256 in the game's own file (or, where
    that cannot match, has other headers than it), and has
    the next gpudec_run() do only that. Returns how many files that are, 0 when

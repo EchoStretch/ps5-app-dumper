@@ -17,6 +17,9 @@ along with this program; see the file COPYING. If not, see
 #ifndef PS4_DUMPER_H
 #define PS4_DUMPER_H
 
+/* Trophy sets of the last dump that are in it as the package has them. */
+extern int ps4_trophies_locked;
+
 int dump_ps4_cusa_app(const char *title_id,
                       const char *app_folder,
                       const char *patch_folder,

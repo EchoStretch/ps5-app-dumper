@@ -553,6 +553,36 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
               <button type="button" class="mini" id="c-browse-console">Browse</button>
             </div>
           </div>
+          <div class="row" id="row-fpkg">
+            <div class="txt">
+              <div class="label">PS4 output</div>
+              <div class="hint" id="fpkg-hint">A folder, or a package to install</div>
+            </div>
+            <div class="seg" id="c-fpkg" role="group" aria-label="PS4 output">
+              <button type="button" data-v="0">Folder</button>
+              <button type="button" data-v="1">fPKG</button>
+            </div>
+          </div>
+          <div class="row" id="row-apart">
+            <div class="txt">
+              <div class="label">PS4 update</div>
+              <div class="hint">Merged into the package, or one of its own. That one only goes over the game's package it was made with.</div>
+            </div>
+            <div class="seg" id="c-apart" role="group" aria-label="PS4 update">
+              <button type="button" data-v="0">Merged</button>
+              <button type="button" data-v="1">Separate</button>
+            </div>
+          </div>
+          <div class="row" id="row-fpkg5">
+            <div class="txt">
+              <div class="label">PS5 output</div>
+              <div class="hint" id="fpkg5-hint">A folder, or a package to install</div>
+            </div>
+            <div class="seg" id="c-fpkg5" role="group" aria-label="PS5 output">
+              <button type="button" data-v="0">Folder</button>
+              <button type="button" data-v="1">fPKG</button>
+            </div>
+          </div>
           <div class="row" id="row-split">
             <div class="txt">
               <div class="label">PS4 split mode</div>
@@ -571,7 +601,7 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
             <div class="row">
               <div class="txt">
                 <div class="label">Create FSELF files</div>
-                <div class="hint">Re-sign decrypted executables</div>
+                <div class="hint" id="fself-hint">Re-sign decrypted executables</div>
               </div>
               <label class="sw"><input type="checkbox" id="c-fself"><span></span></label>
             </div>
@@ -581,6 +611,41 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
                 <div class="hint">The additional content mounted with a game goes with it, each DLC as a folder of its own next to the game's.</div>
               </div>
               <label class="sw"><input type="checkbox" id="c-dlc"><span></span></label>
+            </div>
+            <div class="row" id="row-unlock">
+              <div class="txt">
+                <div class="label">Unlock-only DLC</div>
+                <div class="hint">Licensed: each DLC you own that holds no files becomes a small package, installed or not, also next to a dump in folders. Reads the console's licence database; choose None if that causes trouble on your firmware.</div>
+              </div>
+              <div class="seg" id="c-unlock" role="group" aria-label="Unlock-only DLC">
+                <button type="button" data-v="0">None</button>
+                <button type="button" data-v="1">Licensed</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="txt">
+                <div class="label">Read DLC keys</div>
+                <div class="hint">A dump saves the keys of the game's DLC and puts them into their packages. Auto: only on 14.10, where it is proven. Elsewhere a crash could cost the dump, so try the Save DLC keys button first.</div>
+              </div>
+              <div class="seg" id="c-keys" role="group" aria-label="Read DLC keys">
+                <button type="button" data-v="0">Off</button>
+                <button type="button" data-v="2">Auto</button>
+                <button type="button" data-v="1">On</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="txt">
+                <div class="label">Mount DLC for the dump</div>
+                <div class="hint">Experimental. Installed DLC with files that the game has not mounted are mounted, dumped and unmounted, one at a time. Tried with one game on 14.10, which crashed once afterwards and not again: save first, and close the game before you play on. Without this, open the part of the game that uses them.</div>
+              </div>
+              <label class="sw"><input type="checkbox" id="c-mount"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="txt">
+                <div class="label">Friendly names for DLC packages</div>
+                <div class="hint">[Armor Midgar Bangle Mk. II]-[PPSA08666].pkg instead of UP0082-PPSA08666_00-AR00000000000004.pkg. DLC dumped either way are recognised.</div>
+              </div>
+              <label class="sw"><input type="checkbox" id="c-dtitles"><span></span></label>
             </div>
             <div class="row">
               <div class="txt">
@@ -793,27 +858,41 @@ function mountTag(from){
 function installing(t){ return !!t.installing; }
 /* below 100 with the install over: chunks the console never fetched */
 function partial(t){ return !t.installing && typeof t.installed === "number" && t.installed >= 0 && t.installed < 100; }
+/* DLC that only unlock something get packages, without being mounted */
+function unlockPacks(){ return !!state.config && state.config.unlockDlc !== 0; }
+/* there is something to do for a game none of whose DLC is mounted */
+function dlcPacks(titleId){ return unlockPacks() || !!(state.config && (isPs4Id(titleId) ? state.config.ps4Fpkg : state.config.ps5Fpkg)); }
+/* the labels of those, installed or only owned */
+function unlockOnly(t){
+  if(!t || !unlockPacks()) return [];
+  return (t.addcont || []).filter(function(x){ return x.empty; }).map(function(x){ return x.label; }).concat(t.unlocks || []);
+}
+function dlcTotal(t){ return t ? (t.addcont || []).length + (t.unlocks || []).length : 0; }
 function dlcTag(a){
   var n = a.dlc ? a.dlc.length : 0;
   var known = libraryEntry(a.titleId);
-  var more = (known && known.addcont ? known.addcont.length : 0) - n;
+  var mounted = (a.dlc || []).map(dlcLabel);
+  var unlock = unlockOnly(known).filter(function(l){ return mounted.indexOf(l) < 0; }), installed = known && known.addcont || [];
+  var more = installed.length - n - installed.filter(function(x){ return unlockPacks() && x.empty; }).length;
   if(!n) return addcontTag(known);
   var on = !state.config || state.config.dumpDlc !== 0;
   return '<span class="tag pkg"' + (on ? "" : ' style="opacity:.5;text-decoration:line-through"') + ' title="' + esc(a.dlc.join(", ")) +
          (on ? ' - dumped along, each as a folder of its own' : ' - not dumped: DLC are switched off under Settings') +
-         (more > 0 ? ". " + more + " more installed unlock what is in the game already - they are not mounted and stay on this console" : "") +
-         '">+' + n + ' DLC</span>';
+         (unlock.length ? ". " + unlock.length + " more only unlock something" + (on ? " and get a package each: " : ": ") + esc(unlock.join(", ")) : "") +
+         (more > 0 ? ". " + more + " more installed are not mounted: they only unlock what is in the game already, or belong to another part of the game" : "") +
+         (a.dlcOver ? ". There are even more, which are LEFT OUT" : "") + '">+' + (n + unlock.length) + (a.dlcOver ? " DLC, not all" : " DLC") + '</span>';
 }
 /* The DLC installed for a title, mounted or not. Most only unlock what the
    game has already: the console never mounts them, so there is nothing to
    dump - and nothing to take along, they keep working on this console. */
 function addcontTag(t){
-  var ac = t && t.addcont || [];
-  if(!ac.length) return "";
+  var ac = t && t.addcont || [], own = t && t.unlocks || [];
+  if(!ac.length && !own.length) return "";
   var list = ac.map(function(x){ return x.label + " (" + bytes(x.bytes) + ")"; }).join(", ");
-  return '<span class="tag pkg" title="' + esc(ac.length + " DLC installed: " + list + ". Those with content of their own are mounted " +
-         "while the game runs and dumped with it. The others unlock what is in the game already; they stay installed on this console " +
-         "and keep working for a dump started here.") + '">' + ac.length + ' DLC</span>';
+  return '<span class="tag pkg" title="' + esc((ac.length ? ac.length + " DLC installed: " + list + ". Those with content of their own are mounted " +
+         "while the game uses them and dumped with it. The others only unlock what is in the game already. " : "") +
+         (own.length ? own.length + " more you own only unlock something and are not installed: " + own.join(", ") + ". " : "") +
+         (unlockOnly(t).length ? "Those that only unlock something get a package each when the game is dumped." : "")) + '">' + dlcTotal(t) + ' DLC</span>';
 }
 /* What the Dumps library has of a title: a finished dump somewhere, or only an
    unfinished one. A DLC folder is the DLC's, not the game's. */
@@ -856,7 +935,7 @@ function renderApps(){
   var sig = state.apps.map(function(a){
     var known = libraryEntry(a.titleId);
     return a.dir + "|" + a.title + "|" + a.version + "|" + a.hasIcon + "|" + a.media + a.discIn + "|" + a.installed + a.installing + "|" + (a.dlc || []).join(",") +
-           "|" + !!(known && known.hasPic) + "|" + !!known + "|" + state.canLaunch + "|" + (known && known.addcont ? known.addcont.length : 0) + dumpedTag(a.titleId) +
+           "|" + !!(known && known.hasPic) + "|" + !!known + "|" + state.canLaunch + "|" + dlcTotal(known) + "/" + unlockOnly(known).length + dumpedTag(a.titleId) +
            "|" + (state.dlcPick === a.dir ? "pick" : "");
   }).join("~");
 
@@ -891,8 +970,10 @@ function renderApps(){
         (a.dlc && a.dlc.length ? '<button class="mini" type="button" data-dlconly="' + esc(a.dir) + '" title="Dump only the ' + a.dlc.length +
           ' DLC mounted with this game, next to its dump - the game itself is not copied again" style="margin-right:6px">Dump DLC</button>'
           /* DLC installed, none mounted: say why there is nothing to dump instead of hiding the button */
-          : known && known.addcont && known.addcont.length ? '<button class="mini" type="button" data-nodlc="' + known.addcont.length +
-          '" style="margin-right:6px;opacity:.5">Dump DLC</button>' : "") +
+          : dlcTotal(known) ? '<button class="mini" type="button" data-nodlc="' + dlcTotal(known) +
+          '" data-dir="' + esc(a.dir) + '" style="margin-right:6px' + (dlcPacks(a.titleId) ? "" : ";opacity:.5") + '">Dump DLC</button>' : "") +
+        ('<button class="mini" type="button" data-keys="' + esc(a.dir) + '" title="Save the entitlement keys of this game\'s DLC to DLC-keys on the ' +
+          'destination drive, and dump nothing. A backup of a DLC can need its key, and after a factory reset the key is gone" style="margin-right:6px">Save DLC keys</button>') +
         (known && state.canLaunch ? '<button class="mini" type="button" data-queue="' + esc(a.titleId) + '"></button>' : "") +
       '</div>' + (state.dlcPick === a.dir ? dlcPickPanel(a, known) : "") + '</div>';
   });
@@ -929,12 +1010,20 @@ function renderApps(){
       dumpDlcOnly(el, el.getAttribute("data-dlconly"));
     });
   });
+  Array.prototype.forEach.call(box.querySelectorAll("[data-keys]"), function(el){
+    el.addEventListener("click", function(e){
+      e.stopPropagation();
+      startDlcJob(el, {app: el.getAttribute("data-keys"), target: state.target, only: "keys"}, "Reading the DLC keys");
+    });
+  });
   Array.prototype.forEach.call(box.querySelectorAll("[data-nodlc]"), function(el){
     el.addEventListener("click", function(e){
       e.stopPropagation();
-      var n = Number(el.getAttribute("data-nodlc"));
-      toast("None of the " + n + " DLC is mounted: they only unlock what is in the game already, so there is nothing to dump. " +
-            "They stay installed and keep working for a dump started on this console. A DLC with content of its own is mounted while the game runs.", "bad");
+      var n = Number(el.getAttribute("data-nodlc")), dir = el.getAttribute("data-dir");
+      /* packages are made of those without files too, and the log names the others */
+      if(dlcPacks(dir.slice(0, 9))){ startDlcDump(el, dir, null); return; }
+      toast("None of the " + n + " DLC is mounted. Most only unlock what is in the game already and never are, so there is nothing to dump, unless Unlock-only DLC is set to Licensed under Settings: they keep " +
+            "working for a dump started on this console. One with files is mounted when the game uses it - open that part of the game, then try again.", "bad");
     });
   });
   Array.prototype.forEach.call(box.querySelectorAll(".dlc-pick"), function(p){
@@ -944,11 +1033,14 @@ function renderApps(){
     Array.prototype.forEach.call(p.querySelectorAll("input[data-name]"), function(c){
       c.addEventListener("change", function(){ state.dlcPicked[c.getAttribute("data-name")] = c.checked; });
     });
+    var ul = p.querySelector("[data-unlock]");
+    if(ul) ul.addEventListener("change", function(){ state.dlcUnlock = ul.checked; });
     var go = p.querySelector("[data-pickgo]"), no = p.querySelector("[data-pickno]");
     go.addEventListener("click", function(){
       var names = Object.keys(state.dlcPicked).filter(function(n){ return state.dlcPicked[n]; });
-      if(!names.length){ toast("Tick at least one DLC.", "bad"); return; }
-      startDlcDump(go, state.dlcPick, names);
+      var box = p.querySelector("[data-unlock]"), unlock = !!box && box.checked;
+      if(!names.length && !unlock){ toast("Tick at least one DLC.", "bad"); return; }
+      startDlcDump(go, state.dlcPick, names, unlock);
     });
     no.addEventListener("click", function(){ state.dlcPick = null; renderApps(); });
   });
@@ -968,6 +1060,7 @@ function dlcDumpedAt(name){
 }
 state.dlcPick = null;    /* the dir whose DLC list is open */
 state.dlcPicked = {};
+state.dlcUnlock = true;  /* the entry for those without files is ticked */
 function dlcPickPanel(a, known){
   var sizes = {};
   (known && known.addcont || []).forEach(function(x){ sizes[x.label] = x.bytes; });
@@ -978,6 +1071,9 @@ function dlcPickPanel(a, known){
            '<span class="lbl">' + esc(label) + (at ? '<span class="tag there" title="Dumped: ' + esc(at) + ' - ticked, it is dumped anew">DUMPED</span>' : "") + '</span>' +
            (sizes[label] ? '<span class="size">' + bytes(sizes[label]) + '</span>' : "") + '</label>';
   }).join("");
+  var unlock = unlockOnly(known).length;
+  if(unlock) rows += '<label><input type="checkbox" data-unlock' + (state.dlcUnlock ? " checked" : "") + '>' +
+           '<span class="lbl">Unlock-only DLC: ' + unlock + (unlock === 1 ? ' package' : ' packages') + '</span></label>';
   return '<div class="dlc-pick">' + rows +
          '<div class="pick-acts"><button class="mini" type="button" data-pickno>Cancel</button>' +
          '<button class="mini" type="button" data-pickgo>Dump selected</button></div></div>';
@@ -998,11 +1094,16 @@ function dumpDlcOnly(btn, dir){
   }
   startDlcDump(btn, dir, null);
 }
-function startDlcDump(btn, dir, names){
+function startDlcDump(btn, dir, names, unlock){
+  var request = {app: dir, target: state.target, only: "dlc"};
+  /* ten labels a parameter: the server takes neither one each nor long values */
+  for(var i = 0; names && i < names.length; i += 10) request["d" + i / 10] = names.slice(i, i + 10).map(dlcLabel).join(".");
+  if(unlock) request.unlock = 1;
+  startDlcJob(btn, request, "Dumping " + (names && names.length ? names.length + " " : "") + "DLC");
+}
+function startDlcJob(btn, request, said){
   if(whb.busy){ toast("A dump is running already.", "bad"); return; }
   if(!state.target){ toast("Select a destination drive first.", "bad"); return; }
-  var request = {app: dir, target: state.target, only: "dlc"};
-  (names || []).forEach(function(n, i){ request["d" + i] = n; });
   btn.disabled = true;
   post("/api/dump", request).then(function(d){
     whb.busy = true;
@@ -1011,7 +1112,7 @@ function startDlcDump(btn, dir, names){
     renderApps();
     renderJob(d.job);
     updateAction();
-    toast("Dumping " + (names ? names.length : 1) + " DLC", "ok");
+    toast(said, "ok");
   }).catch(function(e){ toast(e.message, "bad"); }).then(function(){ btn.disabled = false; });
 }
 
@@ -1051,7 +1152,7 @@ function renderLibrary(){
 
   var sig = (state.canLaunch === false ? "nolaunch~" : "") + list.map(function(t){
     return t.titleId + "|" + t.title + "|" + t.isRunning + "|" + t.media + t.discIn + "|" + (t.mountedFrom || "") + "|" + t.installed + t.installing +
-           "|" + (t.addcont || []).length + dumpedTag(t.titleId);
+           "|" + dlcTotal(t) + "/" + unlockOnly(t).length + dumpedTag(t.titleId);
   }).join("~") + "#" + state.library.length;
   if(sig === libSig) return;
   libSig = sig;
@@ -1541,8 +1642,10 @@ function queuePhase(item){
   /* a stop or skip is under way - the percentage would say the opposite */
   if(item.state === "dumping" && jobStopping()) return "stopping…";
 
-  if(item.state === "dumping" && state.job && state.job.step)
-    return state.job.step.total ? "decrypting " + stepPct(state.job.step) + "%" : "decrypting";
+  if(item.state === "dumping" && state.job && state.job.step){
+    var doing = stepInMb(state.job) ? "packaging" : "decrypting";
+    return state.job.step.total ? doing + " " + stepPct(state.job.step) + "%" : doing;
+  }
   if(item.state === "dumping" && state.job && state.job.totalBytes)
     return label + " " + Math.min(100, Math.floor(state.job.copiedBytes / state.job.totalBytes * 100)) + "%";
   if((item.state === "launching" || item.state === "settling") && wait > 0)
@@ -1702,7 +1805,15 @@ function applyConfig(c){
   $("c-decrypt").checked  = !!c.enableDecrypter;
   $("c-logging").checked  = !!c.enableLogging;
   if($("c-dlc")) $("c-dlc").checked = c.dumpDlc !== 0;
+  Array.prototype.forEach.call($("c-unlock").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String((b.getAttribute("data-v") === "1") === (c.unlockDlc !== 0)));
+  });
   if($("c-ftitles")) $("c-ftitles").checked = c.folderTitles !== 0;
+  $("c-dtitles").checked = c.dlcTitles === 1;
+  $("c-mount").checked = c.mountDlc === 1;
+  Array.prototype.forEach.call($("c-keys").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (typeof c.dlcKeys === "number" ? c.dlcKeys : 2)));
+  });
   $("c-fself").checked    = !!c.enableElf2fself;
   $("c-backport").checked = !!c.enableBackport;
   $("c-auto").checked     = !!c.autoStart;
@@ -1714,6 +1825,23 @@ function applyConfig(c){
   Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(b){
     b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === c.split));
   });
+
+  Array.prototype.forEach.call($("c-fpkg").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4Fpkg ? 1 : 0)));
+  });
+  Array.prototype.forEach.call($("c-fpkg5").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps5Fpkg ? 1 : 0)));
+  });
+  Array.prototype.forEach.call($("c-apart").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (c.ps4UpdateApart ? 1 : 0)));
+  });
+  $("fself-hint").textContent = c.ps4Fpkg || c.ps5Fpkg ? "Re-sign decrypted executables. A package always has them signed." : "Re-sign decrypted executables";
+  $("fpkg-hint").textContent = !c.ps4Fpkg ? "A folder, or a package to install"
+    : c.enableDecrypter ? "About as large as the installed game. DLC you own get packages of their own, in a folder with it. Signed (FSELF), ready to install."
+    : "Needs \u201cDecrypt executables\u201d";
+  $("fpkg5-hint").textContent = !c.ps5Fpkg ? "A folder, or a package to install"
+    : c.enableDecrypter ? "The updated game as one package, DLC as packages of their own. Signed (FSELF), ready to install."
+    : "Needs \u201cDecrypt executables\u201d";
 
   var on = !!c.enableBackport;
   $("row-bp5").style.opacity = on ? "1" : ".45";
@@ -1736,10 +1864,22 @@ function collectConfig(){
   Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(b){
     if(b.getAttribute("aria-pressed") === "true") split = Number(b.getAttribute("data-v"));
   });
+  var fpkg = $("c-fpkg").querySelector('[aria-pressed="true"]');
+  var fpkg5 = $("c-fpkg5").querySelector('[aria-pressed="true"]');
+  var unlock = $("c-unlock").querySelector('[aria-pressed="true"]');
+  var keys = $("c-keys").querySelector('[aria-pressed="true"]');
+  var apart = $("c-apart").querySelector('[aria-pressed="true"]');
   return {
+    ps4UpdateApart:  apart && apart.getAttribute("data-v") === "1" ? 1 : 0,
+    ps4Fpkg:         fpkg && fpkg.getAttribute("data-v") === "1" ? 1 : 0,
+    ps5Fpkg:         fpkg5 && fpkg5.getAttribute("data-v") === "1" ? 1 : 0,
     enableDecrypter: $("c-decrypt").checked ? 1 : 0,
     enableLogging:   $("c-logging").checked ? 1 : 0,
     dumpDlc:         $("c-dlc") && $("c-dlc").checked ? 1 : 0,
+    unlockDlc:       unlock && unlock.getAttribute("data-v") === "0" ? 0 : 1,
+    dlcTitles:       $("c-dtitles").checked ? 1 : 0,
+    mountDlc:        $("c-mount").checked ? 1 : 0,
+    dlcKeys:         keys ? Number(keys.getAttribute("data-v")) : 2,
     folderTitles:    $("c-ftitles") && $("c-ftitles").checked ? 1 : 0,
     enableElf2fself: $("c-fself").checked ? 1 : 0,
     enableBackport:  $("c-backport").checked ? 1 : 0,
@@ -1769,7 +1909,7 @@ function saveConfig(){
 }
 
 function wireSettings(){
-  ["c-decrypt","c-logging","c-fself","c-dlc","c-ftitles","c-backport","c-auto"].forEach(function(id){
+  ["c-decrypt","c-logging","c-fself","c-dlc","c-dtitles","c-mount","c-ftitles","c-backport","c-auto"].forEach(function(id){
     $(id).addEventListener("change", function(){
       if(id === "c-backport" && $(id).checked)
         toast("Backporting is experimental and can break the dump.", "bad");
@@ -1781,12 +1921,13 @@ function wireSettings(){
   $("c-subdir").addEventListener("change", saveConfig);
   $("c-subdir-console").addEventListener("change", saveConfig);
   $("c-qdelay").addEventListener("change", saveConfig);
-  Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(b){
-    b.addEventListener("click", function(){
-      Array.prototype.forEach.call($("c-split").querySelectorAll("button"), function(o){
-        o.setAttribute("aria-pressed", String(o === b));
+  ["c-split", "c-fpkg", "c-fpkg5", "c-apart", "c-unlock", "c-keys"].forEach(function(id){
+    var all = $(id).querySelectorAll("button");
+    Array.prototype.forEach.call(all, function(b){
+      b.addEventListener("click", function(){
+        Array.prototype.forEach.call(all, function(o){ o.setAttribute("aria-pressed", String(o === b)); });
+        saveConfig();
       });
-      saveConfig();
     });
   });
 }
@@ -1843,9 +1984,13 @@ function updatePlatformOptions(){
   var p = platformsInView();
 
   /* PS4-only: split layout + PS4 SDK target. PS5-only: PS5 SDK target. */
-  $("row-split").hidden = !p.ps4;
+  $("row-fpkg").hidden  = !p.ps4;
+  $("row-unlock").hidden = !(state.config && state.config.dumpDlc !== 0);
+  $("row-apart").hidden = !p.ps4 || !(state.config && state.config.ps4Fpkg);
+  $("row-split").hidden = !p.ps4 || !!(state.config && state.config.ps4Fpkg);
   $("row-bp4").hidden   = !p.ps4;
   $("row-bp5").hidden   = !p.ps5;
+  $("row-fpkg5").hidden = !p.ps5;
 
   /* rebuilt only on change: the switch in it must survive the status poll */
   var sig = p.ps4 + "|" + p.ps5 + "|" + !!p.all;
@@ -2006,21 +2151,31 @@ function speed(job){
 
 function stepPct(st){ return Math.min(100, Math.floor(st.done / st.total * 100)); }
 
+/* A package is packed and checked in megabytes: its stage ends in ", MB". */
+function stepInMb(job){ return !!job.step && /, MB$/.test(job.stage || ""); }
+function stageName(job){ return (job.stage || "").replace(/, MB$/, ""); }
+
 /* After the copy the same area counts files: loading, decrypting, checking. */
 function renderStep(job){
+  var mb = stepInMb(job);
   var st = job.step, known = st.total > 0, now = job.now || Date.now()/1000;
   $("k-copied").textContent = "Done";
   $("pctnum").textContent = known ? stepPct(st) : "…";
   $("pctsign").textContent = known ? "%" : "";
   $("pbar").style.width = (known ? stepPct(st) : 100) + "%";
-  $("s-copied").textContent = known ? st.done.toLocaleString() + (st.done === 1 ? " file" : " files") : "—";
-  $("s-total").textContent = known ? st.total.toLocaleString() + (st.total === 1 ? " file" : " files") : "—";
+  $("s-copied").textContent = known && mb ? bytes(st.done * 1048576) : known ? st.done.toLocaleString() + (st.done === 1 ? " file" : " files") : "—";
+  $("s-total").textContent = known && mb ? bytes(st.total * 1048576) : known ? st.total.toLocaleString() + (st.total === 1 ? " file" : " files") : "—";
   var took = st.started ? now - st.started : 0;
   var rate = known && took > 2 ? st.done / took : 0;
-  $("s-speed").textContent = rate >= 1 ? Math.round(rate).toLocaleString() + " files/s" : "—";
+  if(mb){
+    if(state.stepStage !== job.stage){ state.stepStage = job.stage; state.samples = []; }
+    var fast = speed({copiedBytes: st.done * 1048576});
+    $("s-speed").textContent = fast > 0 ? (fast / 1048576).toFixed(1) + " MB/s" : "—";
+  } else
+    $("s-speed").textContent = rate >= 1 ? Math.round(rate).toLocaleString() + " files/s" : "—";
   $("s-elapsed").textContent = clock(job.started ? now - job.started : 0);
   /* a handful of files says nothing: the biggest one comes last */
-  $("s-eta").textContent = rate > 0 && st.total >= 500 ? clock((st.total - st.done) / rate) : "—";
+  $("s-eta").textContent = rate > 0 && (mb ? took > 5 : st.total >= 500) ? clock((st.total - st.done) / rate) : "—";
   $("s-file").textContent = "";
   $("s-file").setAttribute("title", "");
 }
@@ -2032,12 +2187,13 @@ function renderJob(job){
 
   if(!active && !done){ box.classList.remove("show"); return; }
   box.classList.add("show");
-  $("jobstage").textContent = active ? (job.stage || job.state) : job.state;
+  $("jobstage").textContent = active ? (stageName(job) || job.state) : job.state;
 
   if(active){
     live.style.display = "";
     verdict.style.display = "none";
     if(job.step){ renderStep(job); return; }
+    state.stepStage = "";
     $("k-copied").textContent = "Copied";
     $("pctsign").textContent = "%";
 
@@ -2067,7 +2223,7 @@ function renderJob(job){
     state.samples = [];
 
     var kind = job.state === "done" ? "ok" : job.state === "aborted" ? "warn" : "bad";
-    var head = job.state === "done" ? "Dump complete"
+    var head = job.state === "done" ? (/^Package/.test(job.message || "") ? "Package complete" : "Dump complete")
              : job.state === "aborted" ? "Stopped"
              : /^INCOMPLETE/.test(job.message || "") ? "Dump INCOMPLETE" : "Dump failed";
     var took = job.finished && job.started ? " · " + clock(job.finished - job.started) : "";

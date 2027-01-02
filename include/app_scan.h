@@ -28,7 +28,8 @@ along with this program; see the file COPYING. If not, see
 #define SANDBOX_PATH    "/mnt/sandbox/pfsmnt"
 #endif
 #define APP_SCAN_MAX    24
-#define DLC_MAX         32
+#define DLC_MAX         128
+#define DLC_NAME_MAX    48      /* "EP9000-PPSA01521_00-BURNINGSHORESPS5-ac" is 39 */
 
 /* One mounted application, as exposed by pfsmnt while the title runs. */
 typedef struct {
@@ -37,7 +38,8 @@ typedef struct {
     /* the additional content mounted with it, as pfsmnt names it:
        "EP9000-PPSA01521_00-BURNINGSHORESPS5-ac" (the -nest twin is not a copy) */
     int  dlc_count;
-    char dlc[DLC_MAX][96];
+    char dlc[DLC_MAX][DLC_NAME_MAX];
+    int  dlc_over;        /* more were there than fit                   */
     char title_id[16];    /* "PPSA01234"                                */
     char title[128];      /* human readable name, empty when unknown    */
     char version[24];     /* content/app version, empty when unknown    */

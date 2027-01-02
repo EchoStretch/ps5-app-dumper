@@ -22,6 +22,8 @@
 #undef main
 #include "gpuwalk.h"
 #include <sys/sysctl.h>
+#include <sys/user.h>
+#include <stddef.h>
 
 #define GPU_R 0x10
 int sceKernelMprotect(void *, size_t, int);
@@ -134,21 +136,73 @@ __attribute__((unused)) static uint8_t *load_segment(const char *path, uint32_t 
     return m;
 }
 
-static int game_process(void) {
+/* As the SDK's ps sample has it, but packed: on 14.42 the title id starts at
+   16 (CUSA05283 came out as "05283" with the fields aligned). Room to spare
+   behind it, should the system write more. */
+typedef struct __attribute__((packed)) {
+    uint32_t app_id;
+    uint64_t unknown1;
+    uint32_t app_type;
+    char title_id[10];
+    char unknown2[0x100];
+} app_info_t;
+_Static_assert(offsetof(app_info_t, title_id) == 16, "the title id is where the system puts it");
+int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
+_Static_assert(offsetof(struct kinfo_proc, ki_comm) == 447, "kinfo_proc is laid out as on the console");
+
+/* The game's process is the one the system runs under the game's title id,
+   whatever its file is called. game_id is that id, once the game's files are
+   found; before that, or should the system not say, it is the one named after
+   what a game runs: eboot.bin, or default.elf for a game whose eboot.bin only
+   starts that one. game_seen says which way it was found.
+   With say set, proc_names collects the others, name and title id, for when
+   none is.
+   With only set, one of that name does not count when the system says it is
+   another title's: its dialogs (NPXS40093) are an eboot.bin too. That is for
+   finding the game. Whether it is gone, and none was started since, is asked
+   without: there every game counts. */
+static char game_id[10], game_seen[96], proc_names[600];
+
+/* "CUSA01234": anything else is no title id, but the struct laid out otherwise */
+static int is_title_id(const char *s) {
+    for (int i = 0; i < 9; i++)
+        if (i < 4 ? s[i] < 'A' || s[i] > 'Z' : s[i] < '0' || s[i] > '9') return 0;
+    return !s[9];
+}
+
+static int game_process_names(int say, int only) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}, found = 0;
     size_t n = 0;
     uint8_t *buf;
     if (sysctl(mib, 4, NULL, &n, NULL, 0) || !(buf = malloc(n += 0x4000))) return -1;
     if (sysctl(mib, 4, buf, &n, NULL, 0)) { free(buf); return -1; }
-    for (uint8_t *p = buf; p + 460 < buf + n; ) {
-        int size = *(int *)(void *)p;
-        if (size <= 0) break;
-        found |= !strcmp((char *)p + 447, "eboot.bin");
-        p += size;
+    for (uint8_t *p = buf; p + sizeof(struct kinfo_proc) <= buf + n; ) {
+        const struct kinfo_proc *k = (const struct kinfo_proc *)(void *)p;
+        if (k->ki_structsize <= 0) break;
+        p += k->ki_structsize;
+        const char *name = k->ki_comm;
+        app_info_t ai;
+        memset(&ai, 0, sizeof(ai));
+        if (sceKernelGetAppInfo(k->ki_pid, &ai)) ai.title_id[0] = 0;
+        ai.title_id[9] = 0;
+        if (!is_title_id(ai.title_id)) ai.title_id[0] = 0;
+        const int by_id = game_id[0] && !strcmp(ai.title_id, game_id);
+        const int by_name = (!strcmp(name, "eboot.bin") || !strcmp(name, "default.elf")) &&
+                            !(only && game_id[0] && ai.title_id[0]);
+        if ((by_id || by_name) && !found)
+            snprintf(game_seen, sizeof(game_seen), "%.19s, pid %d, title id %s, %s", name, (int)k->ki_pid,
+                     ai.title_id[0] ? ai.title_id : "unknown", by_id ? "found by title id" : "found by name");
+        found |= by_id || by_name;
+        const size_t at = strlen(proc_names);
+        if (say && (strncmp(name, "Sce", 3) || ai.title_id[0]) && at + 36 < sizeof(proc_names))
+            snprintf(proc_names + at, sizeof(proc_names) - at, "%s%.19s%s%.9s", at ? ", " : "", name,
+                     ai.title_id[0] ? " " : "", ai.title_id);
     }
     free(buf);
     return found;
 }
+
+static int game_process(void) { return game_process_names(0, 0); }
 
 #define COPY_PATH "/data/selfprobe-right.sprx"
 

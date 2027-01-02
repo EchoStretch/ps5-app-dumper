@@ -44,7 +44,7 @@ typedef struct {
     int         step_done;
     int         step_total;       /* 0 when it cannot be said          */
     time_t      step_started;
-    char        message[256];     /* result or error description       */
+    char        message[640];     /* result or error description       */
     uint64_t    total_bytes;
     uint64_t    copied_bytes;
     time_t      started;
@@ -76,11 +76,16 @@ int  job_start(const char *app_dir, const char *mount,
    off. The game's own dump and its info file are left alone.
    names picks some of them (their pfsmnt names); those are dumped even when
    they are there already, which replaces them. Without names (count 0) all
-   are taken, and the ones dumped already are skipped. Same returns as
-   job_start. */
+   are taken, and the ones dumped already are skipped. unlock adds those that
+   only unlock something to the picked ones, or picks them alone; without any
+   pick they are included. Same returns as job_start. */
 int  job_start_dlc(const char *app_dir, const char *mount,
-                   const dumper_config_t *cfg, const char *const *names, int count,
+                   const dumper_config_t *cfg, const char *const *names, int count, int unlock,
                    char *err, size_t err_size);
+
+/* Saves the entitlement keys of a running title's DLC to DLC-keys/ where
+   its dumps go, and dumps nothing. Same returns as job_start. */
+int  job_start_keys(const char *app_dir, const char *mount, const dumper_config_t *cfg, char *err, size_t err_size);
 
 /* Asks the running job to stop. The copy routines look for this between
    blocks, so it takes effect within moments even inside a huge file. */

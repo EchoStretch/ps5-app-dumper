@@ -56,6 +56,18 @@ static const whb_cfg_key_t g_keys[] = {
                  "; 1 = app only (CUSAxxxxx-app/)\n"
                  "; 2 = patch only (CUSAxxxxx-patch/)\n"
                  "; 3 = both split (CUSAxxxxx-app/ + CUSAxxxxx-patch/)\n" },
+    { .ini_name = "ps4_fpkg", .web_name = "ps4Fpkg", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; === PS4 Output ===\n"
+                 "; ps4_fpkg = 0 -> folders (default)\n"
+                 "; ps4_fpkg = 1 -> a package to install, the update merged into it. It needs about\n"
+                 ";                 the space the installed game takes; split and fself do not apply\n" },
+    { .ini_name = "ps4_update_apart", .web_name = "ps4UpdateApart", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; ps4_update_apart = 0 -> the update is merged into the package (default)\n"
+                 "; ps4_update_apart = 1 -> it is a package of its own, for that of the game beside it\n" },
+    { .ini_name = "ps5_fpkg", .web_name = "ps5Fpkg", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; === PS5 Output ===\n"
+                 "; ps5_fpkg = 0 -> a folder (default)\n"
+                 "; ps5_fpkg = 1 -> a package to install, with the update in it. fself does not apply\n" },
     { .ini_name = "enable_webui", .web_name = "enableWebui", .type = WHB_CFG_BOOL, .def = 1,
       .comment = "; === Web UI ===\n"
                  "; enable_webui = 1 -> serve the web interface (default)\n"
@@ -69,6 +81,25 @@ static const whb_cfg_key_t g_keys[] = {
       .comment = "; === Additional content ===\n"
                  "; dump_dlc = 1 -> the DLC mounted with a title are dumped along with it, each as a\n"
                  ";                 folder of its own next to the game's (default)\n" },
+    { .ini_name = "unlock_dlc", .web_name = "unlockDlc", .type = WHB_CFG_BOOL, .def = 1,
+      .comment = "; unlock_dlc = 1 -> with dump_dlc: DLC without files, which only unlock something, get small\n"
+                 ";                   packages, also when the game is dumped as a folder. Which ones the account owns is read\n"
+                 ";                   from the console's licence database (default)\n"
+                 "; unlock_dlc = 0 -> that database is left alone\n" },
+    { .ini_name = "dlc_keys", .web_name = "dlcKeys", .type = WHB_CFG_INT, .lo = 0, .hi = 2, .def = 2,
+      .comment = "; dlc_keys = 2 -> a dump reads the keys of the game's DLC on a firmware where that is\n"
+                 ";                 proven, which is 14.10 (default)\n"
+                 "; dlc_keys = 1 -> on any firmware. It changes kernel memory for a moment: should the\n"
+                 ";                 console crash, the dump is lost\n"
+                 "; dlc_keys = 0 -> never, only \"Save DLC keys\" does\n" },
+    { .ini_name = "mount_dlc", .web_name = "mountDlc", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; mount_dlc = 1 -> EXPERIMENTAL: installed DLC with files that the game has not mounted are\n"
+                 ";                  mounted for it, dumped and unmounted again, one at a time. Hardly\n"
+                 ";                  tried: save first, and close the game before you play on\n"
+                 "; mount_dlc = 0 -> they are left out, with a warning (default)\n" },
+    { .ini_name = "dlc_titles", .web_name = "dlcTitles", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; dlc_titles = 0 -> DLC packages are named by their content id (default)\n"
+                 "; dlc_titles = 1 -> by their title: [Armor Midgar Bangle Mk. II]-[PPSA08666].pkg\n" },
     { .ini_name = "folder_titles", .web_name = "folderTitles", .type = WHB_CFG_BOOL, .def = 1,
       .comment = "; === Folder names ===\n"
                  "; folder_titles = 1 -> the game's title goes behind its dump folders' names:\n"
@@ -106,11 +137,18 @@ void cfg_snapshot(dumper_config_t *out)
     out->enable_elf2fself   = whb_config_int("enable_elf2fself", 0);
     out->enable_logging     = whb_config_int("enable_logging", 1);
     out->split              = whb_config_int("split", 3);
+    out->ps4_fpkg           = whb_config_int("ps4_fpkg", 0);
+    out->ps4_update_apart   = whb_config_int("ps4_update_apart", 0);
+    out->ps5_fpkg           = whb_config_int("ps5_fpkg", 0);
     out->enable_webui       = whb_config_int("enable_webui", 1);
     out->web_port           = whb_config_int("web_port", whb_app()->default_port);
     out->auto_start         = whb_config_int("auto_start", 0);
     out->queue_delay        = whb_config_int("queue_delay", 30);
     out->dump_dlc           = whb_config_int("dump_dlc", 1);
+    out->unlock_dlc         = whb_config_int("unlock_dlc", 1);
+    out->dlc_keys           = whb_config_int("dlc_keys", 2);
+    out->mount_dlc          = whb_config_int("mount_dlc", 0);
+    out->dlc_titles         = whb_config_int("dlc_titles", 0);
     out->folder_titles      = whb_config_int("folder_titles", 1);
     out->check_free_space   = whb_config_int("check_free_space", 1);
     whb_config_str("dump_subdir", out->dump_subdir, sizeof(out->dump_subdir));

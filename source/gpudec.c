@@ -71,6 +71,7 @@ extern const size_t gpudec_elf_len;
 
 static int g_runs, g_failed, g_listed;
 
+int console_firmware(void) { return firmware(); }
 int gpudec_available(void) { return gpudec_firmware(firmware()); }
 int gpudec_partial(void) { return gpudec_leaves_out(firmware()); }
 
@@ -381,7 +382,7 @@ int gpudec_resume(const char *app_dir, const char *dump, const char *patch_dir, 
     return rc ? -1 : r.todo;
 }
 
-static int start_helper(char *err, size_t err_size)
+int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t err_size)
 {
     struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(ELFLDR_PORT) };
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -391,8 +392,8 @@ static int start_helper(char *err, size_t err_size)
         if (s >= 0) close(s);
         return -1;
     }
-    for (size_t o = 0; o < gpudec_elf_len; ) {
-        ssize_t n = send(s, gpudec_elf + o, gpudec_elf_len - o, MSG_NOSIGNAL);
+    for (size_t o = 0; o < len; ) {
+        ssize_t n = send(s, elf + o, len - o, MSG_NOSIGNAL);
         if (n <= 0) {
             snprintf(err, err_size, "it could not be started");
             close(s);
@@ -604,7 +605,7 @@ int gpudec_run(const char *app_dir, const char *dump, const char *patch_dir, con
     else {
         step("Preparing to decrypt - keep the game open", 0, 0);
         drop_stale_copies();
-        int s = start_helper(err, err_size);
+        int s = elfldr_start(gpudec_elf, gpudec_elf_len, err, err_size);
         if (s >= 0) {
             g_runs++;
             write_log(g_log_path, "Decryption %d since the console was started", g_runs);
