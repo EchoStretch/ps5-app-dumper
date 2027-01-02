@@ -94,18 +94,25 @@ int main(void)
     assert(dlc_owned("PPSA00001", own, 8) == 2);        /* as before: active and without files */
 
     /* nothing known, nothing written */
-    g_answer = "KEY NOKEY00000000001 2 4 " NO "\nOK 1\n";
+    g_answer = "KEY NOKEY00000000001 2 4 -\nOK 1\n";
     assert(dlc_keys_read("PPSA00001", &k, err, sizeof(err)) == 0);
-    assert(k.listed == 1 && !k.real && !k.fake && !dlc_keys_missing("PPSA00001"));
+    assert(k.listed == 1 && !k.real && !k.zero && !k.fake && !dlc_keys_missing("PPSA00001"));
     assert(dlc_keys_save(out) == 0 && access(out, F_OK));
 
     /* a real one, one refused, one without */
     g_answer = "something else\r\nKEY REALKEY000000001 2 4 " K1 "\r\nKEY HIDDENKEY0000001 2 1 -\nKEY NOKEY00000000001 3 0 " NO "\nOK 3\n";
     assert(dlc_keys_read("PPSA00001", &k, err, sizeof(err)) == 0);
-    assert(k.listed == 3 && k.real == 1 && !k.fake && dlc_keys_missing("PPSA00001") == 1);
-    assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !dlc_keys_of("HIDDENKEY0000001") && !dlc_keys_of("NOKEY00000000001"));
+    assert(k.listed == 3 && k.real == 1 && k.zero == 1 && !k.fake && dlc_keys_missing("PPSA00001") == 1);
+    assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !dlc_keys_of("HIDDENKEY0000001") && !strcmp(dlc_keys_of("NOKEY00000000001"), NO));
     assert(dlc_keys_save(out) == 1);
-    same(out, "REALKEY000000001 " K1 "\n");
+    same(out, "REALKEY000000001 " K1 "\nNOKEY00000000001 " NO "\n");
+
+    /* zeros for one that has a key are an answer too, but a real one saved before goes first */
+    g_answer = "KEY REALKEY000000001 2 4 " NO "\nKEY HIDDENKEY0000001 2 4 " NO "\nOK 2\n";
+    assert(dlc_keys_read("PPSA00001", &k, err, sizeof(err)) == 0);
+    assert(!k.real && k.zero == 2 && !dlc_keys_missing("PPSA00001") && !strcmp(dlc_keys_of("HIDDENKEY0000001"), NO));
+    dlc_keys_load(out);
+    assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !strcmp(dlc_keys_of("HIDDENKEY0000001"), NO));
 
     /* behind a licence that is not Sony's: not taken, and the old file's is kept */
     static const char *const ids[] = { "", "UP0001-PPSA00001_00-REALKEY000000001", "UP0001-PPSA00009_00-HIDDENKEY0000001" };
@@ -117,7 +124,7 @@ int main(void)
     assert(!dlc_keys_missing("PPSA00001"));      /* the saved one counts */
     assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !strcmp(dlc_keys_of("HIDDENKEY0000001"), K2));
     assert(dlc_keys_save(out) == 1);
-    same(out, "REALKEY000000001 " K1 "\nHIDDENKEY0000001 " K2 "\n");
+    same(out, "REALKEY000000001 " K1 "\nHIDDENKEY0000001 " K2 "\nNOKEY00000000001 " NO "\n");
 
     /* failures say why and leave no keys of another title behind */
     g_answer = "ERR the game is not running (0x00000000)\n";
@@ -130,7 +137,7 @@ int main(void)
 
     /* nonsense in a file or from the helper */
     FILE *f = fopen(out, "w");
-    fputs("short 12\nREALKEY000000001 zz\n\nREALKEY000000001 " NO "\nTOOLONGTOOLONGTOOLONG " K1 "\n", f);
+    fputs("short 12\nREALKEY000000001 zz\n\nTOOLONGTOOLONGTOOLONG " K1 "\n", f);
     fclose(f);
     dlc_keys_load(out);
     assert(!dlc_keys_of("REALKEY000000001") && dlc_keys_save(OUT "/none.txt") == 0);

@@ -42,6 +42,7 @@ along with this program; see the file COPYING. If not, see
 typedef struct {
     int listed;     /* DLC the game sees */
     int real;       /* keys of Sony's */
+    int zero;       /* told as all zeros: a DLC without one, or a licence the console lacks */
     int fake;       /* hidden behind a licence that is not Sony's */
 } dlc_keys_t;
 
@@ -60,7 +61,8 @@ void dlc_keys_load(const char *path);
    are none to write, -1 when it could not be written. */
 int dlc_keys_save(const char *path);
 
-/* The key of a DLC of the last title read, 32 hex digits, or NULL. */
+/* The key of a DLC of the last title read, 32 hex digits, all zeros when the
+   console told that, or NULL when it is not known. */
 const char *dlc_keys_of(const char *label);
 
 /* Forgets them. */

@@ -47,16 +47,14 @@ static dlc_key_t *find(const char *label, int make)
     return k;
 }
 
-/* 32 hex digits that are not all zero, which is what a DLC without a key has. */
+/* 32 hex digits. */
 static int is_key(const char *s)
 {
-    int any = 0;
-    for (int i = 0; i < 32; i++) {
-        if (!isxdigit((unsigned char)s[i])) return 0;
-        any |= s[i] != '0';
-    }
-    return any && !s[32];
+    for (int i = 0; i < 32; i++) if (!isxdigit((unsigned char)s[i])) return 0;
+    return !s[32];
 }
+
+static int is_zero(const char *s) { return strspn(s, "0") == 32; }
 
 void dlc_keys_reset(void) { g_count = 0; }
 
@@ -145,7 +143,7 @@ int dlc_keys_read(const char *title_id, dlc_keys_t *out, char *err, size_t err_s
         dlc_key_t *k = &g_keys[i];
         out->listed++;
         if (k->fake) { out->fake++; k->key[0] = '\0'; }
-        else if (k->key[0]) out->real++;
+        else if (k->key[0]) { if (is_zero(k->key)) out->zero++; else out->real++; }
     }
     return 0;
 }
@@ -166,7 +164,8 @@ void dlc_keys_load(const char *path)
     while (fgets(line, sizeof(line), f)) {
         if (sscanf(line, "%17s %33s", label, key) != 2 || !is_key(key)) continue;
         dlc_key_t *k = find(label, 1);
-        if (k && !k->key[0]) snprintf(k->key, sizeof(k->key), "%s", key);
+        /* a real one goes before zeros, whichever was told first */
+        if (k && (!k->key[0] || (is_zero(k->key) && !is_zero(key)))) snprintf(k->key, sizeof(k->key), "%s", key);
     }
     fclose(f);
 }

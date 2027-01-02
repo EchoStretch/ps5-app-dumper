@@ -167,19 +167,22 @@ static int read_dlc_keys(const job_request_t *req, dlc_keys_t *k, int *missing, 
     if (rc != 0) write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be read: %s", why);
     dlc_keys_load(path);        /* what an earlier run had and this one has not */
     *missing = dlc_keys_missing(id);
-    if (k->real) {
+    if (k->real || k->zero) {
         mkdirs(dir);
         if (dlc_keys_save(path) < 0) {
             write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be written to %s, errno %d", path, errno);
             snprintf(why, why_size, "they could not be written to %s", path);
             return -1;
         }
-        write_log(g_log_path, "DLC: %d entitlement keys saved to %s", k->real, path);
+        write_log(g_log_path, "DLC: %d entitlement keys saved to %s", k->real + k->zero, path);
     }
     if (k->fake)
         write_log(g_log_path, "%s%d DLC have the licence of a package that is not Sony's (" DLC_KEYS_LICENCES "/fake*%s*.rif), "
                               "which hides Sony's key. %s", *missing ? "WARNING: " : "DLC: ", k->fake, id,
                   *missing ? "It is not taken for the real one" : "No key is lacking for them");
+    if (k->zero)
+        write_log(g_log_path, "DLC: the console tells %d of the keys as all zeros. That can be right; if the game does not take "
+                              "the package of one, the console lacks its licence", k->zero);
     if (*missing) write_log(g_log_path, "WARNING: %d DLC have an entitlement key that is not known", *missing);
     return rc;
 }
@@ -201,10 +204,14 @@ static void worker_keys_only(const job_request_t *req)
     if (read_dlc_keys(req, &k, &missing, why, sizeof(why)) != 0) { finish(JOB_FAILED, "No DLC keys saved: %s", why); return; }
     say_missing(&k, missing, more, sizeof(more));
     if (!k.listed)     finish(JOB_DONE, "Nothing saved, %s has no DLC on this account", req->app.title_id);
-    else if (k.real)   finish(JOB_DONE, "%d DLC keys of %s saved to %s/DLC-keys%s", k.real, req->app.title_id, req->out, more);
+    else if (k.real || k.zero) {
+        char zero[64] = "";
+        if (k.zero) snprintf(zero, sizeof(zero), ", %d of them all zeros, see the log", k.zero);
+        finish(JOB_DONE, "%d DLC keys of %s saved to %s/DLC-keys%s%s", k.real + k.zero, req->app.title_id, req->out, zero, more);
+    }
     else if (missing)  finish(JOB_FAILED, "NO DLC keys saved%s", more);
     else if (k.fake)   finish(JOB_DONE, "Nothing new saved: packages that are not Sony's hide the keys, and none is lacking");
-    else               finish(JOB_DONE, "Nothing saved, the %d DLC of %s need no key", k.listed, req->app.title_id);
+    else               finish(JOB_DONE, "Nothing saved, the console tells no key for the %d DLC of %s", k.listed, req->app.title_id);
 }
 
 /* One mounted DLC, as a package if that is wanted and works out, else a folder. */
