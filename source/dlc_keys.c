@@ -146,9 +146,16 @@ int dlc_keys_read(const char *title_id, dlc_keys_t *out, char *err, size_t err_s
         out->listed++;
         if (k->fake) { out->fake++; k->key[0] = '\0'; }
         else if (k->key[0]) out->real++;
-        if (!k->key[0] && dlc_owned_keyed(title_id, k->label)) out->missing++;
     }
     return 0;
+}
+
+int dlc_keys_missing(const char *title_id)
+{
+    int n = 0;
+    for (int i = 0; i < g_count; i++)
+        n += g_keys[i].listed && !g_keys[i].key[0] && dlc_owned_keyed(title_id, g_keys[i].label);
+    return n;
 }
 
 void dlc_keys_load(const char *path)

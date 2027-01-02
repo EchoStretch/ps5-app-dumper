@@ -96,13 +96,13 @@ int main(void)
     /* nothing known, nothing written */
     g_answer = "KEY NOKEY00000000001 2 4 " NO "\nOK 1\n";
     assert(dlc_keys_read("PPSA00001", &k, err, sizeof(err)) == 0);
-    assert(k.listed == 1 && !k.real && !k.fake && !k.missing);
+    assert(k.listed == 1 && !k.real && !k.fake && !dlc_keys_missing("PPSA00001"));
     assert(dlc_keys_save(out) == 0 && access(out, F_OK));
 
     /* a real one, one refused, one without */
     g_answer = "something else\r\nKEY REALKEY000000001 2 4 " K1 "\r\nKEY HIDDENKEY0000001 2 1 -\nKEY NOKEY00000000001 3 0 " NO "\nOK 3\n";
     assert(dlc_keys_read("PPSA00001", &k, err, sizeof(err)) == 0);
-    assert(k.listed == 3 && k.real == 1 && !k.fake && k.missing == 1);
+    assert(k.listed == 3 && k.real == 1 && !k.fake && dlc_keys_missing("PPSA00001") == 1);
     assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !dlc_keys_of("HIDDENKEY0000001") && !dlc_keys_of("NOKEY00000000001"));
     assert(dlc_keys_save(out) == 1);
     same(out, "REALKEY000000001 " K1 "\n");
@@ -112,8 +112,9 @@ int main(void)
     licence("fakeUP0001-PPSA00001_00.rif", ids, 3);
     g_answer = "KEY REALKEY000000001 2 4 " K3 "\nKEY HIDDENKEY0000001 2 4 " K2 "\nOK 2\n";
     assert(dlc_keys_read("PPSA00001", &k, err, sizeof(err)) == 0);
-    assert(k.real == 1 && k.fake == 1 && k.missing == 1 && !dlc_keys_of("REALKEY000000001"));
+    assert(k.real == 1 && k.fake == 1 && dlc_keys_missing("PPSA00001") == 1 && !dlc_keys_of("REALKEY000000001"));
     dlc_keys_load(out);
+    assert(!dlc_keys_missing("PPSA00001"));      /* the saved one counts */
     assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !strcmp(dlc_keys_of("HIDDENKEY0000001"), K2));
     assert(dlc_keys_save(out) == 1);
     same(out, "REALKEY000000001 " K1 "\nHIDDENKEY0000001 " K2 "\n");

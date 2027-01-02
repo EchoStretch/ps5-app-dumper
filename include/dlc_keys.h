@@ -43,12 +43,15 @@ typedef struct {
     int listed;     /* DLC the game sees */
     int real;       /* keys of Sony's */
     int fake;       /* hidden behind a licence that is not Sony's */
-    int missing;    /* have a key, by the account's list, which is not known */
 } dlc_keys_t;
 
-/* Asks the console for the DLC keys of a running PS5 title, which the two below
-   then go by. 0, or -1 and why. */
+/* Asks the console for the DLC keys of a running PS5 title, which those
+   below then go by. 0, or -1 and why. */
 int dlc_keys_read(const char *title_id, dlc_keys_t *out, char *err, size_t err_size);
+
+/* How many of the DLC the title sees have a key, by the account's list, that is
+   not known, with what dlc_keys_load() had. */
+int dlc_keys_missing(const char *title_id);
 
 /* Takes the keys a file has for DLC whose key is not known otherwise. */
 void dlc_keys_load(const char *path);

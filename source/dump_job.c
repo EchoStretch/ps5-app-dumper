@@ -149,48 +149,62 @@ static int dlc_dumped(const char *dest, const char *name)
 }
 
 /* The DLC's entitlement keys go to a file of their own beside the dumps, and
-   into the packages made of the DLC. note gets what the result has to say. */
-static int read_dlc_keys(const job_request_t *req, dlc_keys_t *k, char *note, size_t note_size)
+   into the packages made of the DLC. missing: DLC that have a key nobody knows.
+   why gets what went wrong. */
+static int read_dlc_keys(const job_request_t *req, dlc_keys_t *k, int *missing, char *why, size_t why_size)
 {
-    char dir[440], path[480], why[160] = "";
+    char dir[440], path[480];
     const char *id = req->app.title_id;
-    note[0] = '\0';
+    why[0] = '\0';
+    *missing = 0;
     memset(k, 0, sizeof(*k));
     dlc_keys_reset();
     if (req->app.is_ps4) return 0;      /* nothing reads a PS4 game's yet */
     set_stage("Reading DLC keys");
     snprintf(dir, sizeof(dir), "%s/DLC-keys", req->out);
     snprintf(path, sizeof(path), "%s/%s.txt", dir, id);
-    const int rc = dlc_keys_read(id, k, why, sizeof(why));
+    const int rc = dlc_keys_read(id, k, why, why_size);
     if (rc != 0) write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be read: %s", why);
     dlc_keys_load(path);        /* what an earlier run had and this one has not */
+    *missing = dlc_keys_missing(id);
     if (k->real) {
         mkdirs(dir);
         if (dlc_keys_save(path) < 0) {
             write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be written to %s, errno %d", path, errno);
-            snprintf(note, note_size, "they could not be written to %s", path);
+            snprintf(why, why_size, "they could not be written to %s", path);
             return -1;
         }
         write_log(g_log_path, "DLC: %d entitlement keys saved to %s", k->real, path);
     }
     if (k->fake)
-        write_log(g_log_path, "WARNING: %d DLC have the licence of a package that is not Sony's (" DLC_KEYS_LICENCES "/fake*%s*.rif), "
-                              "which hides Sony's key. It is not taken for the real one", k->fake, id);
-    if (k->missing) write_log(g_log_path, "WARNING: %d DLC have an entitlement key that this console does not tell", k->missing);
-    if (rc != 0) snprintf(note, note_size, "%s", why);
+        write_log(g_log_path, "%s%d DLC have the licence of a package that is not Sony's (" DLC_KEYS_LICENCES "/fake*%s*.rif), "
+                              "which hides Sony's key. %s", *missing ? "WARNING: " : "DLC: ", k->fake, id,
+                  *missing ? "It is not taken for the real one" : "No key is lacking for them");
+    if (*missing) write_log(g_log_path, "WARNING: %d DLC have an entitlement key that is not known", *missing);
     return rc;
+}
+
+/* What is wrong with the keys, for the end of a result; "" when nothing is. */
+static void say_missing(const dlc_keys_t *k, int missing, char *out, size_t size)
+{
+    out[0] = '\0';
+    if (!missing) return;
+    snprintf(out, size, ". WARNING: %d DLC %s a key that is not known%s", missing, missing > 1 ? "have" : "has",
+             k->fake ? ", as a package that is not Sony's hides it" : "");
 }
 
 static void worker_keys_only(const job_request_t *req)
 {
     dlc_keys_t k;
-    char why[520], more[200] = "";
-    if (read_dlc_keys(req, &k, why, sizeof(why)) != 0) { finish(JOB_FAILED, "No DLC keys saved: %s", why); return; }
-    if (k.fake) snprintf(more, sizeof(more), ". WARNING: %d hidden by a package that is not Sony's, see the log", k.fake);
-    else if (k.missing) snprintf(more, sizeof(more), ". WARNING: %d have a key that this console does not tell", k.missing);
-    if (!k.listed)    finish(JOB_DONE, "%s has no DLC on this account", req->app.title_id);
-    else if (!k.real) finish(more[0] ? JOB_FAILED : JOB_DONE, "None of the %d DLC tells a key%s", k.listed, more);
-    else              finish(JOB_DONE, "%d DLC keys of %s saved to %s/DLC-keys%s", k.real, req->app.title_id, req->out, more);
+    int missing;
+    char why[160], more[200];
+    if (read_dlc_keys(req, &k, &missing, why, sizeof(why)) != 0) { finish(JOB_FAILED, "No DLC keys saved: %s", why); return; }
+    say_missing(&k, missing, more, sizeof(more));
+    if (!k.listed)     finish(JOB_DONE, "Nothing saved, %s has no DLC on this account", req->app.title_id);
+    else if (k.real)   finish(JOB_DONE, "%d DLC keys of %s saved to %s/DLC-keys%s", k.real, req->app.title_id, req->out, more);
+    else if (missing)  finish(JOB_FAILED, "NO DLC keys saved%s", more);
+    else if (k.fake)   finish(JOB_DONE, "Nothing new saved: packages that are not Sony's hide the keys, and none is lacking");
+    else               finish(JOB_DONE, "Nothing saved, the %d DLC of %s need no key", k.listed, req->app.title_id);
 }
 
 /* One mounted DLC, as a package if that is wanted and works out, else a folder. */
@@ -310,9 +324,11 @@ static void dlc_over_said(const job_request_t *req)
 static void worker_dlc_only(job_request_t *req)
 {
     dlc_over_said(req);
-    char dlc[1000] = "", said[520];
+    char dlc[1000] = "", said[160], locked[200];
     dlc_keys_t keys;
-    read_dlc_keys(req, &keys, said, sizeof(said));
+    int missing;
+    read_dlc_keys(req, &keys, &missing, said, sizeof(said));
+    say_missing(&keys, missing, locked, sizeof(locked));
     fpkg_dlc_dir(req->out, req->app.title_id, req->app.title, 0, dlc, sizeof(dlc));
     char away[160] = "";
     int todo[DLC_MAX], n = 0, had = 0, more = 0;
@@ -376,11 +392,11 @@ static void worker_dlc_only(job_request_t *req)
         char unlock[48] = "";
         if (more) snprintf(unlock, sizeof(unlock), ", %d that only unlock something", more);
         if (!n && !more && had)
-            finish(JOB_DONE, "All %d DLC of %s are dumped already%s", had, req->app.title_id, away);
+            finish(JOB_DONE, "All %d DLC of %s are dumped already%s%s", had, req->app.title_id, away, locked);
         else if (!n && !more)
-            finish(away[0] ? JOB_FAILED : JOB_DONE, "Nothing to dump, no DLC is mounted%s", away);
+            finish(away[0] || locked[0] ? JOB_FAILED : JOB_DONE, "Nothing was dumped, no DLC is mounted%s%s", away, locked);
         else
-            finish(JOB_DONE, "%d DLC dumped to %s%s%s%s", n + more, req->dest, unlock, had ? ", the others were there already" : "", away);
+            finish(JOB_DONE, "%d DLC dumped to %s%s%s%s%s", n + more, req->dest, unlock, had ? ", the others were there already" : "", away, locked);
     }
 }
 
@@ -664,8 +680,9 @@ static void *worker(void *arg)
 
     if (req->cfg.dump_dlc) {        /* while the game runs for sure */
         dlc_keys_t keys;
-        char said[520];
-        read_dlc_keys(req, &keys, said, sizeof(said));
+        char said[160];
+        int missing;
+        read_dlc_keys(req, &keys, &missing, said, sizeof(said));
     }
     set_stage("Dumping");
     write_log(g_log_path, "Web UI: dumping %s to %s", req->app.dir, req->dest);
