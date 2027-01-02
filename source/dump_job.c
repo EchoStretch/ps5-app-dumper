@@ -159,7 +159,6 @@ static int read_dlc_keys(const job_request_t *req, dlc_keys_t *k, int *missing, 
     *missing = 0;
     memset(k, 0, sizeof(*k));
     dlc_keys_reset();
-    if (req->app.is_ps4) return 0;      /* nothing reads a PS4 game's yet */
     set_stage("Reading DLC keys");
     snprintf(dir, sizeof(dir), "%s/DLC-keys", req->out);
     snprintf(path, sizeof(path), "%s/%s.txt", dir, id);
@@ -967,10 +966,6 @@ static int job_start_ex(const char *app_dir, const char *mount,
     if (cfg->fpkg && !cfg->enable_decrypter) {
         free(req);
         FAIL("a package needs decrypted executables - switch on Decrypt executables, or choose folders as output");
-    }
-    if (req->keys_only && app.is_ps4) {
-        free(req);
-        FAIL("the DLC keys of PS4 games cannot be read yet");
     }
     if (!req->keys_only && req->dlc_fpkg && !strncmp(mount, "/mnt/smb", 8)) {     /* only this process sees a share */
         free(req);

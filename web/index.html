@@ -954,8 +954,8 @@ function renderApps(){
           /* DLC installed, none mounted: say why there is nothing to dump instead of hiding the button */
           : dlcTotal(known) ? '<button class="mini" type="button" data-nodlc="' + dlcTotal(known) +
           '" data-dir="' + esc(a.dir) + '" style="margin-right:6px' + (dlcPacks(a.titleId) ? "" : ";opacity:.5") + '">Dump DLC</button>' : "") +
-        (!a.isPs4 ? '<button class="mini" type="button" data-keys="' + esc(a.dir) + '" title="Save the entitlement keys of this game\'s DLC to DLC-keys on the ' +
-          'destination drive, and dump nothing. A backup of a DLC can need its key, and after a factory reset the key is gone" style="margin-right:6px">Save DLC keys</button>' : "") +
+        ('<button class="mini" type="button" data-keys="' + esc(a.dir) + '" title="Save the entitlement keys of this game\'s DLC to DLC-keys on the ' +
+          'destination drive, and dump nothing. A backup of a DLC can need its key, and after a factory reset the key is gone" style="margin-right:6px">Save DLC keys</button>') +
         (known && state.canLaunch ? '<button class="mini" type="button" data-queue="' + esc(a.titleId) + '"></button>' : "") +
       '</div>' + (state.dlcPick === a.dir ? dlcPickPanel(a, known) : "") + '</div>';
   });

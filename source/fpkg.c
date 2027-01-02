@@ -525,7 +525,7 @@ static int pack_dlc(const char *dest, const char *title_id, const char *name, co
     mkdirs(loose);
     mkdirs(dlc);
     dump_dlc_metadata(title_id, name, loose);
-    const char *key = is_ps5(title_id) ? dlc_key(name) : NULL;
+    const char *key = dlc_key(name);
     const char *all[] = { "key", key, is_ps5(title_id) ? "addon-ps5" : "addon", part, dlc, mount, loose };
     const int rc = run(key ? all : all + 2, key ? 7 : 5, step, NULL, 0, err, err_size);
     unlink(part);

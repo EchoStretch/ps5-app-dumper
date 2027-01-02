@@ -14,7 +14,7 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
-/* The entitlement keys of a PS5 game's DLC. A game can ask the console for a
+/* The entitlement keys of a game's DLC, of a PS4 one the same way as of a PS5 one. A game can ask the console for a
    DLC's key and not take the DLC without the right one, and Sony's is only in
    the console's licence: a package made here needs it, and after a factory
    reset it is gone. So they are kept in a text file, a line of
@@ -46,7 +46,7 @@ typedef struct {
     int fake;       /* hidden behind a licence that is not Sony's */
 } dlc_keys_t;
 
-/* Asks the console for the DLC keys of a running PS5 title, which those
+/* Asks the console for the DLC keys of a running title, which those
    below then go by. 0, or -1 and why. */
 int dlc_keys_read(const char *title_id, dlc_keys_t *out, char *err, size_t err_size);
 

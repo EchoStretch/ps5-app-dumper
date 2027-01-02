@@ -14,8 +14,8 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
-/* The entitlement keys of the DLC of a running PS5 game, asked for the way the
-   game would: a payload of its own, which source/dlc_keys.c hands to elfldr.
+/* The entitlement keys of the DLC of a running game, asked for the way a PS5
+   game would, which the console answers for a PS4 one too: a payload of its own, which source/dlc_keys.c hands to elfldr.
 
    How to ask in the game's place is from MangoScango's ps5-entitlement-dumper
    (https://github.com/MangoScango/ps5-entitlement-dumper, GPL-3.0). Only this
