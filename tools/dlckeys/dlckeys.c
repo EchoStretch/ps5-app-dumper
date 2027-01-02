@@ -20,9 +20,12 @@ along with this program; see the file COPYING. If not, see
    How to ask in the game's place is from MangoScango's ps5-entitlement-dumper
    (https://github.com/MangoScango/ps5-entitlement-dumper, GPL-3.0). Only this
    process is made to look like the game, the game itself is not touched, and
-   nothing gets mounted.
+   nothing gets mounted unless that is asked for.
 
-   The title id comes from a file. The answer is a line for each DLC,
+   The title id comes from a file, on its first line. A second line may be
+   "mount <label>" or "unmount <mount point>": one DLC is mounted for the game, or
+   one that was mounted this way is put away. "MOUNTED <mount point>" and "OK 1"
+   answer that. Else: the answer is a line for each DLC,
    "KEY <label> <package type> <download status> <32 hex digits>", with "-" for
    a key that is refused, then "OK <count>", or "ERR <why>". */
 #include <stdint.h>
@@ -38,6 +41,7 @@ along with this program; see the file COPYING. If not, see
 
 #define MODULE_IPMI          0x8000001d
 #define ENTITLEMENT_ACCESS   "/system/common/lib/libSceNpEntitlementAccess.sprx"
+#define APP_CONTENT          "/system/common/lib/libSceAppContent.sprx"
 #define ALREADY_INITIALIZED  0x817d0003u
 #define INFO_SIZE            0x88
 #define INFO_TITLE           16      /* app id (4), unknown (8), app type (4) */
@@ -54,11 +58,12 @@ extern int32_t sceSysmoduleUnloadModuleInternal(uint32_t id);
 
 static intptr_t g_ours;                 /* our app info in the kernel, once it is changed */
 static uint8_t  g_saved[INFO_SIZE];
-static int      g_module = -1, g_ipmi;
+static int      g_module = -1, g_content = -1, g_ipmi;
 
 static int end(const char *why, unsigned code)
 {
     int res = 0;
+    if (g_content >= 0) sceKernelStopUnloadModule(g_content, 0, NULL, 0, NULL, &res);
     if (g_ours) kernel_copyin(g_saved, g_ours, sizeof(g_saved));
     if (g_module >= 0) sceKernelStopUnloadModule(g_module, 0, NULL, 0, NULL, &res);
     if (g_ipmi) sceSysmoduleUnloadModuleInternal(MODULE_IPMI);
@@ -110,9 +115,38 @@ static int look_like(pid_t game, const uint8_t *info)
     return -1;
 }
 
+/* Mounts one DLC for the game, or unmounts it. */
+static int mount_one(const char *what, const char *which)
+{
+    uint8_t zeros[2][32] = {{0}};
+    char point[16] = "";
+    int res = 0, rc;
+    g_content = sceKernelLoadStartModule(APP_CONTENT, 0, NULL, 0, NULL, &res);
+    if (g_content < 0) return end("the content library does not load", (unsigned)g_content);
+    int32_t (*init)(const void *, void *) = (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentInitialize");
+    int32_t (*mount)(uint32_t, const label_t *, char *) =
+        (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentAddcontMount");
+    int32_t (*unmount)(const char *) = (void *)kernel_dynlib_dlsym(-1, (uint32_t)g_content, "sceAppContentAddcontUnmount");
+    if (!init || !mount || !unmount) return end("the content library lacks a function", 0);
+    init(zeros[0], zeros[1]);       /* says so when it was done before, which is fine */
+    if (!strcmp(what, "mount")) {
+        label_t label = {{0}, {0}};
+        snprintf(label.data, sizeof(label.data), "%s", which);
+        if ((rc = mount(0, &label, point)) < 0) return end("the DLC does not mount", (unsigned)rc);
+        printf("MOUNTED %.15s\n", point);
+    } else {
+        snprintf(point, sizeof(point), "%s", which);
+        if ((rc = unmount(point)) < 0) return end("the DLC does not unmount", (unsigned)rc);
+    }
+    end(NULL, 0);
+    printf("OK 1\n");
+    fflush(stdout);
+    return 0;
+}
+
 int main(void)
 {
-    char title_id[16] = "";
+    char title_id[16] = "", what[8] = "", which[20] = "";
     uint8_t info[INFO_SIZE], zeros[2][32] = {{0}};
     int res = 0, rc;
     uint32_t count = 0, got = 0;
@@ -120,6 +154,7 @@ int main(void)
     FILE *f = fopen(DLC_KEYS_ARGS, "r");
     if (f) {
         if (fscanf(f, "%9[A-Z0-9]", title_id) != 1) title_id[0] = '\0';
+        if (fscanf(f, " %7s %19s", what, which) != 2) what[0] = '\0';
         fclose(f);
         unlink(DLC_KEYS_ARGS);
     }
@@ -144,6 +179,7 @@ int main(void)
 
     rc = init(zeros[0], zeros[1]);
     if (rc < 0 && (uint32_t)rc != ALREADY_INITIALIZED) return end("the entitlement library does not start", (unsigned)rc);
+    if (what[0]) return mount_one(what, which);
     if ((rc = list_all(0, NULL, 0, &count)) < 0) return end("the DLC are not told", (unsigned)rc);
     addcont_t *list = count ? calloc(count, sizeof(*list)) : NULL;
     if (count && !list) return end("out of memory", 0);

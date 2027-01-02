@@ -86,6 +86,16 @@ static const whb_cfg_key_t g_keys[] = {
                  ";                   packages, also when the game is dumped as a folder. Which ones the account owns is read\n"
                  ";                   from the console's licence database (default)\n"
                  "; unlock_dlc = 0 -> that database is left alone\n" },
+    { .ini_name = "dlc_keys", .web_name = "dlcKeys", .type = WHB_CFG_INT, .lo = 0, .hi = 2, .def = 2,
+      .comment = "; dlc_keys = 2 -> a dump reads the keys of the game's DLC on a firmware where that is\n"
+                 ";                 proven, which is 14.10 (default)\n"
+                 "; dlc_keys = 1 -> on any firmware. It changes kernel memory for a moment: should the\n"
+                 ";                 console crash, the dump is lost\n"
+                 "; dlc_keys = 0 -> never, only \"Save DLC keys\" does\n" },
+    { .ini_name = "mount_dlc", .web_name = "mountDlc", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; mount_dlc = 1 -> EXPERIMENTAL: installed DLC with files that the game has not mounted are\n"
+                 ";                  mounted for it, dumped and unmounted again, one at a time\n"
+                 "; mount_dlc = 0 -> they are left out, with a warning (default)\n" },
     { .ini_name = "dlc_titles", .web_name = "dlcTitles", .type = WHB_CFG_BOOL, .def = 0,
       .comment = "; dlc_titles = 0 -> DLC packages are named by their content id (default)\n"
                  "; dlc_titles = 1 -> by their title: [Armor Midgar Bangle Mk. II]-[PPSA08666].pkg\n" },
@@ -135,6 +145,8 @@ void cfg_snapshot(dumper_config_t *out)
     out->queue_delay        = whb_config_int("queue_delay", 30);
     out->dump_dlc           = whb_config_int("dump_dlc", 1);
     out->unlock_dlc         = whb_config_int("unlock_dlc", 1);
+    out->dlc_keys           = whb_config_int("dlc_keys", 2);
+    out->mount_dlc          = whb_config_int("mount_dlc", 0);
     out->dlc_titles         = whb_config_int("dlc_titles", 0);
     out->folder_titles      = whb_config_int("folder_titles", 1);
     out->check_free_space   = whb_config_int("check_free_space", 1);

@@ -148,6 +148,23 @@ static int dlc_dumped(const char *dest, const char *name)
     return dump_info_string(dest, name, "state", state, sizeof(state)) == 0 && strcmp(state, "done") == 0;
 }
 
+/* The PS5 DLC whose package needs a key that no earlier run saved. Most PS4 games
+   never ask for one. */
+static int keys_lacking(const job_request_t *req)
+{
+    static char own[DLC_MAX][20];
+    int n = 0;
+    if (req->app.is_ps4) return 0;
+    const int count = req->cfg.unlock_dlc ? dlc_owned(req->app.title_id, own, DLC_MAX) : 0;
+    for (int i = 0; i < count; i++) n += !dlc_keys_of(own[i]);
+    for (int i = 0; i < req->app.dlc_count; i++) {
+        char label[17] = "";
+        if (strlen(req->app.dlc[i]) >= 36) snprintf(label, sizeof(label), "%.16s", req->app.dlc[i] + 20);
+        n += !dlc_keys_of(label);
+    }
+    return n;
+}
+
 /* The DLC's entitlement keys go to a file of their own beside the dumps, and
    into the packages made of the DLC. missing: DLC that have a key nobody knows.
    why gets what went wrong. */
@@ -159,9 +176,20 @@ static int read_dlc_keys(const job_request_t *req, dlc_keys_t *k, int *missing, 
     *missing = 0;
     memset(k, 0, sizeof(*k));
     dlc_keys_reset();
-    set_stage("Reading DLC keys");
     snprintf(dir, sizeof(dir), "%s/DLC-keys", req->out);
     snprintf(path, sizeof(path), "%s/%s.txt", dir, id);
+    const unsigned fw = (unsigned)console_firmware();
+    if (!req->keys_only && (!req->cfg.dlc_keys || (req->cfg.dlc_keys == 2 && !dlc_keys_proven(fw)))) {
+        dlc_keys_load(path);
+        *missing = keys_lacking(req);
+        write_log(g_log_path, "DLC: their entitlement keys are not read, %s%s",
+                  req->cfg.dlc_keys ? "as that is not proven on this firmware" : "that is switched off (dlc_keys = 0)",
+                  *missing ? ". \"Save DLC keys\" does it, then dump the DLC again" : "");
+        k->unread = 1;
+        return 0;
+    }
+    if (!dlc_keys_proven(fw)) write_log(g_log_path, "TEST: reading DLC keys was only proven on 14.10, not on %x.%02x", fw >> 8, fw & 0xff);
+    set_stage("Reading DLC keys");
     const int rc = dlc_keys_read(id, k, why, why_size);
     if (rc != 0) write_log(g_log_path, "WARNING: the DLC's entitlement keys could not be read: %s", why);
     dlc_keys_load(path);        /* what an earlier run had and this one has not */
@@ -192,7 +220,7 @@ static void say_missing(const dlc_keys_t *k, int missing, char *out, size_t size
     out[0] = '\0';
     if (!missing) return;
     snprintf(out, size, ". WARNING: %d DLC %s a key that is not known%s", missing, missing > 1 ? "have" : "has",
-             k->fake ? ", as a package that is not Sony's hides it" : "");
+             k->unread ? ", press Save DLC keys" : k->fake ? ", as a package that is not Sony's hides it" : "");
 }
 
 static void worker_keys_only(const job_request_t *req)
@@ -274,13 +302,41 @@ static int dump_owned_dlc(const job_request_t *req, const char *dlc)
     return unlock_done(req, at, dlc, n > 0 ? n : 0);
 }
 
+/* One with files that the game has not mounted: mounted for it, dumped and put
+   away. 0 when it is dumped. *stuck: it stays mounted, so no more of these. */
+static int dump_by_mounting(const job_request_t *req, const dlc_installed_t *d, const char *dlc, int *stuck)
+{
+    char point[20], path[320], why[160];
+    uint64_t avail = 0;
+    if (req->cfg.check_free_space && free_bytes(req->out, &avail) == 0 && d->room > avail) {
+        write_log(g_log_path, "DLC: %s needs up to %.1f GB, the drive has %.1f GB free", d->label, d->room / 1073741824.0, avail / 1073741824.0);
+        return -1;
+    }
+    set_stage("Mounting DLC");
+    if (dlc_mount(req->app.title_id, d->label, point, sizeof(point), why, sizeof(why)) != 0) {
+        write_log(g_log_path, "DLC: %s could not be mounted for the game: %s", d->label, why);
+        return -1;
+    }
+    write_log(g_log_path, "DLC: %s is mounted for the game at %s (mount_dlc = 1)", d->label, point);
+    snprintf(path, sizeof(path), "%s/%s", SANDBOX_PATH, d->name);
+    for (int i = 0; i < 50 && !dir_exists(path); i++) usleep(100000);
+    int rc = -1;
+    if (!dir_exists(path)) write_log(g_log_path, "DLC: %s does not show up as %s", d->label, path);
+    else rc = dump_dlc(req, d->name, dlc);
+    if (dlc_unmount(req->app.title_id, point, why, sizeof(why)) != 0) {
+        *stuck = 1;
+        write_log(g_log_path, "WARNING: DLC %s stays mounted, %s. No more are mounted, close the game to be rid of it", d->label, why);
+    }
+    return rc;
+}
+
 /* The installed DLC that are not mounted. One without files never is: it gets
    a package all the same. One with files is out of reach
    until the game mounts it, which has to be said: it would be missed later.
    note gets that for the result. Returns how many packages were made. */
 static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *note, size_t note_size)
 {
-    int made = 0, away = 0;
+    int made = 0, away = 0, dumped = 0, stuck = 0;
     char which[24] = "", why[240], stage[600];
     const char *at = unlock_dir(req, dlc, stage, sizeof(stage));
     note[0] = '\0';
@@ -292,6 +348,8 @@ static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *n
         if (!d->empty) {
             if (req->dlc_fpkg && d->name[0] && fpkg_dlc_there(dlc, d->name)) continue;
             if (!req->dlc_fpkg && d->name[0] && dlc_dumped(req->out, d->name)) continue;
+            if (req->cfg.mount_dlc && d->name[0] && !stuck && dump_by_mounting(req, d, dlc, &stuck) == 0) { dumped++; continue; }
+            if (abort_requested()) break;
             write_log(g_log_path, "WARNING: DLC %s has files (%.1f MB) and is not mounted, it is LEFT OUT. "
                                   "Open the part of the game that uses it, then use Dump DLC", d->label, d->room / 1048576.0);
             if (!away++) snprintf(which, sizeof(which), "%s", d->label);
@@ -312,7 +370,7 @@ static int dump_unmounted_dlc(const job_request_t *req, const char *dlc, char *n
         }
     }
     free(have);
-    made = unlock_done(req, at, dlc, made);
+    made = unlock_done(req, at, dlc, made) + dumped;
     if (away) {
         snprintf(note, note_size, ". WARNING: %d DLC with files not mounted and LEFT OUT (%s%s), see the log", away, which, away > 1 ? ", ..." : "");
         printf_notification("%d DLC with files LEFT OUT:\n%s%s\nOpen it in the game, then use Dump DLC.", away, which, away > 1 ? ", ..." : "");
@@ -395,8 +453,8 @@ static void worker_dlc_only(job_request_t *req)
     } else if (rc != 0) {
         finish(JOB_FAILED, "DLC dump failed with code %d", rc);
     } else {
-        char unlock[48] = "";
-        if (more) snprintf(unlock, sizeof(unlock), ", %d that only unlock something", more);
+        char unlock[64] = "";
+        if (more) snprintf(unlock, sizeof(unlock), req->cfg.mount_dlc ? ", %d that were not mounted" : ", %d that only unlock something", more);
         if (!n && !more && had)
             finish(JOB_DONE, "All %d DLC of %s are dumped already%s%s", had, req->app.title_id, away, locked);
         else if (!n && !more)

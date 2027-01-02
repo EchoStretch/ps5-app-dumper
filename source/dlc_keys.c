@@ -96,7 +96,8 @@ static void find_fakes(const char *title_id)
     closedir(d);
 }
 
-static int ask(const char *title_id, char *err, size_t err_size)
+/* more: the second line for the helper, or NULL. point gets what it mounted. */
+static int ask(const char *title_id, const char *more_args, char *point, size_t point_size, char *err, size_t err_size)
 {
     char line[256];
     size_t have = 0;
@@ -107,6 +108,7 @@ static int ask(const char *title_id, char *err, size_t err_size)
     FILE *f = fopen(DLC_KEYS_ARGS, "w");
     if (!f) { snprintf(err, err_size, "the helper's file cannot be written, errno %d", errno); return -1; }
     fprintf(f, "%s\n", title_id);
+    if (more_args) fprintf(f, "%s\n", more_args);
     if (fclose(f)) { snprintf(err, err_size, "the helper's file cannot be written, errno %d", errno); return -1; }
     int s = elfldr_start(dlckeys_elf, dlckeys_elf_len, err, err_size);
     for (int more = s >= 0; more; ) {
@@ -124,6 +126,7 @@ static int ask(const char *title_id, char *err, size_t err_size)
             have = 0;
             if (!strncmp(line, "ERR ", 4)) { snprintf(err, err_size, "%s", line + 4); more = 0; }
             else if (!strncmp(line, "OK ", 3)) { rc = 0; more = 0; }
+            else if (point && !strncmp(line, "MOUNTED ", 8)) snprintf(point, point_size, "%s", line + 8);
             else dlc_keys_line(line);
         }
     }
@@ -137,7 +140,7 @@ int dlc_keys_read(const char *title_id, dlc_keys_t *out, char *err, size_t err_s
 {
     memset(out, 0, sizeof(*out));
     dlc_keys_reset();
-    if (ask(title_id, err, err_size) != 0) { dlc_keys_reset(); return -1; }
+    if (ask(title_id, NULL, NULL, 0, err, err_size) != 0) { dlc_keys_reset(); return -1; }
     find_fakes(title_id);
     for (int i = 0; i < g_count; i++) {
         dlc_key_t *k = &g_keys[i];
@@ -146,6 +149,24 @@ int dlc_keys_read(const char *title_id, dlc_keys_t *out, char *err, size_t err_s
         else if (k->key[0]) { if (is_zero(k->key)) out->zero++; else out->real++; }
     }
     return 0;
+}
+
+int dlc_mount(const char *title_id, const char *label, char *point, size_t point_size, char *err, size_t err_size)
+{
+    char args[40];
+    point[0] = '\0';
+    snprintf(args, sizeof(args), "mount %.16s", label);
+    if (ask(title_id, args, point, point_size, err, err_size) != 0) return -1;
+    if (point[0] == '/') return 0;
+    snprintf(err, err_size, "the console does not say where it is");
+    return -1;
+}
+
+int dlc_unmount(const char *title_id, const char *point, char *err, size_t err_size)
+{
+    char args[40];
+    snprintf(args, sizeof(args), "unmount %.15s", point);
+    return ask(title_id, args, NULL, 0, err, err_size);
 }
 
 int dlc_keys_missing(const char *title_id)

@@ -49,6 +49,9 @@ static inline int gpudec_leave_out(unsigned fw, int ps5_self, uint64_t program)
     return gpudec_leaves_out(fw) && ps5_self && program >> 56 != 0x45;
 }
 
+/* 0x1410 for 14.10 */
+int console_firmware(void);
+
 /* 1 on a firmware the method may be used on */
 int gpudec_available(void);
 

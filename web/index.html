@@ -624,6 +624,24 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
             </div>
             <div class="row">
               <div class="txt">
+                <div class="label">Read DLC keys</div>
+                <div class="hint">A dump saves the keys of the game's DLC and puts them into their packages. Auto: only on 14.10, where it is proven. Elsewhere a crash could cost the dump, so try the Save DLC keys button first.</div>
+              </div>
+              <div class="seg" id="c-keys" role="group" aria-label="Read DLC keys">
+                <button type="button" data-v="0">Off</button>
+                <button type="button" data-v="2">Auto</button>
+                <button type="button" data-v="1">On</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="txt">
+                <div class="label">Mount DLC for the dump</div>
+                <div class="hint">Experimental. Installed DLC with files that the game has not mounted are mounted, dumped and unmounted, one at a time. It may crash the game or the console: save first. Without it, open the part of the game that uses them.</div>
+              </div>
+              <label class="sw"><input type="checkbox" id="c-mount"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="txt">
                 <div class="label">Friendly names for DLC packages</div>
                 <div class="hint">[Armor Midgar Bangle Mk. II]-[PPSA08666].pkg instead of UP0082-PPSA08666_00-AR00000000000004.pkg. DLC dumped either way are recognised.</div>
               </div>
@@ -1792,6 +1810,10 @@ function applyConfig(c){
   });
   if($("c-ftitles")) $("c-ftitles").checked = c.folderTitles !== 0;
   $("c-dtitles").checked = c.dlcTitles === 1;
+  $("c-mount").checked = c.mountDlc === 1;
+  Array.prototype.forEach.call($("c-keys").querySelectorAll("button"), function(b){
+    b.setAttribute("aria-pressed", String(Number(b.getAttribute("data-v")) === (typeof c.dlcKeys === "number" ? c.dlcKeys : 2)));
+  });
   $("c-fself").checked    = !!c.enableElf2fself;
   $("c-backport").checked = !!c.enableBackport;
   $("c-auto").checked     = !!c.autoStart;
@@ -1845,6 +1867,7 @@ function collectConfig(){
   var fpkg = $("c-fpkg").querySelector('[aria-pressed="true"]');
   var fpkg5 = $("c-fpkg5").querySelector('[aria-pressed="true"]');
   var unlock = $("c-unlock").querySelector('[aria-pressed="true"]');
+  var keys = $("c-keys").querySelector('[aria-pressed="true"]');
   var apart = $("c-apart").querySelector('[aria-pressed="true"]');
   return {
     ps4UpdateApart:  apart && apart.getAttribute("data-v") === "1" ? 1 : 0,
@@ -1855,6 +1878,8 @@ function collectConfig(){
     dumpDlc:         $("c-dlc") && $("c-dlc").checked ? 1 : 0,
     unlockDlc:       unlock && unlock.getAttribute("data-v") === "0" ? 0 : 1,
     dlcTitles:       $("c-dtitles").checked ? 1 : 0,
+    mountDlc:        $("c-mount").checked ? 1 : 0,
+    dlcKeys:         keys ? Number(keys.getAttribute("data-v")) : 2,
     folderTitles:    $("c-ftitles") && $("c-ftitles").checked ? 1 : 0,
     enableElf2fself: $("c-fself").checked ? 1 : 0,
     enableBackport:  $("c-backport").checked ? 1 : 0,
@@ -1884,7 +1909,7 @@ function saveConfig(){
 }
 
 function wireSettings(){
-  ["c-decrypt","c-logging","c-fself","c-dlc","c-dtitles","c-ftitles","c-backport","c-auto"].forEach(function(id){
+  ["c-decrypt","c-logging","c-fself","c-dlc","c-dtitles","c-mount","c-ftitles","c-backport","c-auto"].forEach(function(id){
     $(id).addEventListener("change", function(){
       if(id === "c-backport" && $(id).checked)
         toast("Backporting is experimental and can break the dump.", "bad");
@@ -1896,7 +1921,7 @@ function wireSettings(){
   $("c-subdir").addEventListener("change", saveConfig);
   $("c-subdir-console").addEventListener("change", saveConfig);
   $("c-qdelay").addEventListener("change", saveConfig);
-  ["c-split", "c-fpkg", "c-fpkg5", "c-apart", "c-unlock"].forEach(function(id){
+  ["c-split", "c-fpkg", "c-fpkg5", "c-apart", "c-unlock", "c-keys"].forEach(function(id){
     var all = $(id).querySelectorAll("button");
     Array.prototype.forEach.call(all, function(b){
       b.addEventListener("click", function(){

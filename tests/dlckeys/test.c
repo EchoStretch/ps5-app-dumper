@@ -28,6 +28,7 @@ along with this program; see the file COPYING. If not, see
 const unsigned char dlckeys_elf[1] = {0};
 const size_t dlckeys_elf_len = 1;
 static const char *g_answer;
+static char g_told[60];
 
 void mkdirs(const char *p) { mkdir(p, 0755); }
 
@@ -38,6 +39,7 @@ int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t n)
     FILE *f = fopen(DLC_KEYS_ARGS, "r");
     (void)elf; (void)len;
     assert(f && fscanf(f, "%15s", id) == 1 && !strcmp(id, "PPSA00001"));
+    if (fscanf(f, " %59[^\n]", g_told) != 1) g_told[0] = '\0';
     fclose(f);
     if (!g_answer) { snprintf(err, n, "elfldr does not answer"); return -1; }
     assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, s));
@@ -128,6 +130,18 @@ int main(void)
     assert(!strcmp(dlc_keys_of("REALKEY000000001"), K1) && !strcmp(dlc_keys_of("HIDDENKEY0000001"), K2));
     assert(dlc_keys_save(out) == 1);
     same(out, "REALKEY000000001 " K1 "\nHIDDENKEY0000001 " K2 "\nNOKEY00000000001 " NO "\n");
+
+    /* one DLC mounted for the game, and put away */
+    char point[20];
+    g_answer = "MOUNTED /addcont1\nOK 1\n";
+    assert(dlc_mount("PPSA00001", "REALKEY000000001", point, sizeof(point), err, sizeof(err)) == 0 && !strcmp(point, "/addcont1"));
+    assert(!strcmp(g_told, "mount REALKEY000000001"));
+    g_answer = "OK 1\n";
+    assert(dlc_unmount("PPSA00001", "/addcont1", err, sizeof(err)) == 0 && !strcmp(g_told, "unmount /addcont1"));
+    assert(dlc_mount("PPSA00001", "REALKEY000000001", point, sizeof(point), err, sizeof(err)) == -1 && !point[0]);
+    g_answer = "ERR the DLC does not mount (0x80d90006)\n";       /* 64 are mounted */
+    assert(dlc_mount("PPSA00001", "REALKEY000000001", point, sizeof(point), err, sizeof(err)) == -1 && strstr(err, "80d90006"));
+    assert(dlc_keys_proven(0x1410) && !dlc_keys_proven(0x1400) && !dlc_keys_proven(0x1442) && !dlc_keys_proven(0x1360));
 
     /* failures say why and leave no keys of another title behind */
     g_answer = "ERR the game is not running (0x00000000)\n";

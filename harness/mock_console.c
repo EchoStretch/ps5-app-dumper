@@ -387,6 +387,7 @@ const unsigned char fpkg_elf[] = {0};
 const size_t fpkg_elf_len = 0;
 const unsigned char dlckeys_elf[] = {0};
 const size_t dlckeys_elf_len = 0;
+int console_firmware(void) { return 0x1410; }
 int elfldr_start(const unsigned char *elf, size_t len, char *err, size_t n)
 {
     (void)elf; (void)len;

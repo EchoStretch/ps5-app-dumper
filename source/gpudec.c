@@ -71,6 +71,7 @@ extern const size_t gpudec_elf_len;
 
 static int g_runs, g_failed, g_listed;
 
+int console_firmware(void) { return firmware(); }
 int gpudec_available(void) { return gpudec_firmware(firmware()); }
 int gpudec_partial(void) { return gpudec_leaves_out(firmware()); }
 

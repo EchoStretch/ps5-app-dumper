@@ -39,10 +39,15 @@ along with this program; see the file COPYING. If not, see
 #define DLC_KEYS_LICENCES "/user/license"
 #endif
 
+/* Where asking is proven. It changes kernel memory, if only our own process's,
+   so elsewhere a dump does not do it unasked. */
+static inline int dlc_keys_proven(unsigned fw) { return fw == 0x1410; }
+
 typedef struct {
     int listed;     /* DLC the game sees */
     int real;       /* keys of Sony's */
     int zero;       /* told as all zeros: a DLC without one, or a licence the console lacks */
+    int unread;     /* not asked for: the setting, or the firmware */
     int fake;       /* hidden behind a licence that is not Sony's */
 } dlc_keys_t;
 
@@ -64,6 +69,12 @@ int dlc_keys_save(const char *path);
 /* The key of a DLC of the last title read, 32 hex digits, all zeros when the
    console told that, or NULL when it is not known. */
 const char *dlc_keys_of(const char *label);
+
+/* Mounts an installed DLC for the running title, which has not done so itself,
+   and puts it away again: point is where the game would find it. The console
+   takes 64 at a time (0x80d90006). 0, or -1 and why. */
+int dlc_mount(const char *title_id, const char *label, char *point, size_t point_size, char *err, size_t err_size);
+int dlc_unmount(const char *title_id, const char *point, char *err, size_t err_size);
 
 /* Forgets them. */
 void dlc_keys_reset(void);
