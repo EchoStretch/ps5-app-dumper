@@ -94,8 +94,8 @@ static const whb_cfg_key_t g_keys[] = {
                  "; dlc_keys = 0 -> never, only \"Save DLC keys\" does\n" },
     { .ini_name = "mount_dlc", .web_name = "mountDlc", .type = WHB_CFG_BOOL, .def = 0,
       .comment = "; mount_dlc = 1 -> EXPERIMENTAL: installed DLC with files that the game has not mounted are\n"
-                 ";                  mounted for it, dumped and unmounted again, one at a time. The game can\n"
-                 ";                  crash afterwards: save first, and close it before you play on\n"
+                 ";                  mounted for it, dumped and unmounted again, one at a time. Hardly\n"
+                 ";                  tried: save first, and close the game before you play on\n"
                  "; mount_dlc = 0 -> they are left out, with a warning (default)\n" },
     { .ini_name = "dlc_titles", .web_name = "dlcTitles", .type = WHB_CFG_BOOL, .def = 0,
       .comment = "; dlc_titles = 0 -> DLC packages are named by their content id (default)\n"

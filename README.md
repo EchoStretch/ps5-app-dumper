@@ -228,7 +228,7 @@ Every dump leaves a small `<folder>.dump-info.json` next to its folder: the titl
 | `dump_subdir_console` | `homebrew/ps5-app-dumper/dumps` | The same below `/data`, when dumping to the console itself |
 | `queue_delay` | `30` | Seconds a queued title gets to load before its dump starts, 5-600 |
 | `dlc_keys` | `2` | Whether a dump reads the keys of the game's DLC: `2` only on 14.10, where it is proven, `1` on any firmware, `0` never. *Save DLC keys* works either way |
-| `mount_dlc` | `0` | **Experimental.** Mount installed DLC with files that the game has not mounted, dump them and unmount them, one at a time. Worked for both DLC of Kingdom Hearts 1.5+2.5 on 14.10, but the game crashed (CE-108255-1) when it was closed afterwards. Save first, and close the game before you play on |
+| `mount_dlc` | `0` | **Experimental.** Mount installed DLC with files that the game has not mounted, dump them and unmount them, one at a time. Worked for both DLC of Kingdom Hearts 1.5+2.5 on 14.10. The game crashed once around closing it afterwards (CE-108255-1), and not again in five tries to repeat that, a full dump among them. Tried with that one game only: save first, and close the game before you play on |
 | `dlc_titles` | `0` | Name DLC packages by their title, `[Armor Midgar Bangle Mk. II]-[PPSA08666].pkg`, instead of their content id. Where two DLC have the same title, one has its label behind the name. Packages named either way are recognised |
 | `folder_titles` | `1` | Put the game's title behind its dump folders' names, `PPSA01325-app0_ASTRO's_PLAYROOM`; spaces become `_`, characters a file system may refuse are left out. Dumps named either way are recognised |
 | `enable_decrypter` | `1` | Decrypt SELF/SPRX files while dumping |

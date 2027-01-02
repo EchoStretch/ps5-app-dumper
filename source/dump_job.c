@@ -328,7 +328,7 @@ static int dump_by_mounting(const job_request_t *req, const dlc_installed_t *d, 
         write_log(g_log_path, "WARNING: DLC %s stays mounted, %s. No more are mounted, close the game to be rid of it", d->label, why);
     }
     else write_log(g_log_path, "DLC: %s is unmounted again%s", d->label, dir_exists(path) ? ", but is still there" : "");
-    write_log(g_log_path, "DLC: the game was not asked about that and may crash, close it before you play on");
+    write_log(g_log_path, "DLC: the game was not asked about that, close it before you play on");
     return rc;
 }
 
