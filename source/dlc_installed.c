@@ -54,6 +54,21 @@ int dlc_installed_read(const char *pkg, dlc_installed_t *out)
     return 0;
 }
 
+int dlc_package_id(const char *pkg, char out[37])
+{
+    unsigned char head[0x64];
+    int fd = open(pkg, O_RDONLY);
+    if (fd < 0) return -1;
+    int ok = pread(fd, head, sizeof(head), 0) == (ssize_t)sizeof(head);
+    if (ok && !memcmp(head, "\x7f" "FIH", 4))
+        ok = pread(fd, head, sizeof(head), (off_t)num(head + 0x58, 8, 0)) == (ssize_t)sizeof(head);
+    close(fd);
+    if (!ok || memcmp(head, "\x7f" "CNT", 4) || memchr(head + 0x40, 0, 36) || memchr(head + 0x40, '/', 36)) return -1;
+    memcpy(out, head + 0x40, 36);
+    out[36] = '\0';
+    return 0;
+}
+
 int dlc_installed(const char *title_id, dlc_installed_t *out, int max)
 {
     static const char *const roots[] = { ADDCONT_ROOTS };

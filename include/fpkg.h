@@ -77,10 +77,14 @@ void fpkg_dlc_waiting(const char *work, char *out, size_t out_size);
 /* Removes a DLC folder, and the game's, that nothing was put into. */
 void fpkg_dlc_dir_drop(const char *dlc);
 
+/* Whether DLC packages are named by their title from now on, or by their
+   content id. Either is found again. */
+void fpkg_dlc_titles(int on);
+
 /* 1 when the package of this DLC (its folder below pfsmnt) is in dlc. */
 int fpkg_dlc_there(const char *dlc, const char *name);
 
-/* Packs a mounted DLC of a PS4 game into dlc, "<content id>.pkg". 0, or -1 and
+/* Packs a mounted DLC of a game into dlc. 0, or -1 and
    why; nothing is left in dlc then. */
 int fpkg_dlc(const char *dest, const char *title_id, const char *name, const char *dlc,
              gpudec_step_t step, char *err, size_t err_size);

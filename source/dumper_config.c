@@ -86,6 +86,9 @@ static const whb_cfg_key_t g_keys[] = {
                  ";                   packages, also when the game is dumped as a folder. Which ones the account owns is read\n"
                  ";                   from the console's licence database (default)\n"
                  "; unlock_dlc = 0 -> that database is left alone\n" },
+    { .ini_name = "dlc_titles", .web_name = "dlcTitles", .type = WHB_CFG_BOOL, .def = 0,
+      .comment = "; dlc_titles = 0 -> DLC packages are named by their content id (default)\n"
+                 "; dlc_titles = 1 -> by their title: [Armor Midgar Bangle Mk. II]-[PPSA08666].pkg\n" },
     { .ini_name = "folder_titles", .web_name = "folderTitles", .type = WHB_CFG_BOOL, .def = 1,
       .comment = "; === Folder names ===\n"
                  "; folder_titles = 1 -> the game's title goes behind its dump folders' names:\n"
@@ -132,6 +135,7 @@ void cfg_snapshot(dumper_config_t *out)
     out->queue_delay        = whb_config_int("queue_delay", 30);
     out->dump_dlc           = whb_config_int("dump_dlc", 1);
     out->unlock_dlc         = whb_config_int("unlock_dlc", 1);
+    out->dlc_titles         = whb_config_int("dlc_titles", 0);
     out->folder_titles      = whb_config_int("folder_titles", 1);
     out->check_free_space   = whb_config_int("check_free_space", 1);
     whb_config_str("dump_subdir", out->dump_subdir, sizeof(out->dump_subdir));

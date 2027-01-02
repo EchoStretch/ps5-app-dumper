@@ -184,6 +184,45 @@ static void drop_old_updates(const char *dir, const char *title_id)
     rmdir(updates);
 }
 
+/* The package of a DLC in dir, by its content id or by a title, which is looked
+   into for the id. Not the one called but. */
+static int find_dlc(const char *dir, const char *id, const char *but, char *out, size_t out_size)
+{
+    struct dirent *e;
+    int found = 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    while (!found && (e = readdir(d))) {
+        char has[37];
+        const size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".pkg") || !strcmp(e->d_name, but)) continue;
+        snprintf(out, out_size, "%s/%s", dir, e->d_name);
+        found = e->d_name[0] == '[' ? dlc_package_id(out, has) == 0 && !strcmp(has, id)
+                                    : n == strlen(id) + 4 && !strncmp(e->d_name, id, n - 4);
+    }
+    closedir(d);
+    return found;
+}
+
+/* Where the package from goes in dir: under its name, unless another DLC has
+   that there. */
+static void dlc_place(const char *from, const char *dir, char *to, size_t to_size)
+{
+    char id[37], has[37];
+    snprintf(to, to_size, "%s%s", dir, strrchr(from, '/'));
+    if (dlc_package_id(from, id) == 0 && file_exists(to) && (dlc_package_id(to, has) != 0 || strcmp(has, id)))
+        snprintf(to, to_size, "%s/%s.pkg", dir, id);
+}
+
+/* to is there now: the same DLC under its other name was replaced by it. */
+static void dlc_placed(const char *dir, const char *to)
+{
+    char id[37], old[1400];
+    if (dlc_package_id(to, id) != 0 || !find_dlc(dir, id, strrchr(to, '/') + 1, old, sizeof(old))) return;
+    write_log(g_log_path, "Package: removing %s, replaced by %s", old, to);
+    unlink(old);
+}
+
 /* Everything is finished: from the working folder to dest, in a folder of the
    game's when something goes beside its package. made is where that is. */
 static int place(const char *work, const char *dest, const char *title_id, char *made, size_t made_size)
@@ -216,8 +255,12 @@ static int place(const char *work, const char *dest, const char *title_id, char 
             char a[1400], b[1400];
             if (e->d_name[0] == '.') continue;
             snprintf(a, sizeof(a), "%s/%s", from[k], e->d_name);
-            snprintf(b, sizeof(b), "%s/%s", to, e->d_name);
-            if (rename(a, b) == 0) continue;
+            if (k == 0) dlc_place(a, to, b, sizeof(b));
+            else        snprintf(b, sizeof(b), "%s/%s", to, e->d_name);
+            if (rename(a, b) == 0) {
+                if (k == 0) dlc_placed(to, b);
+                continue;
+            }
             write_log(g_log_path, "Package: %s could not be moved to %s, errno %d", a, b, errno);
             rc = -1;
         }
@@ -275,6 +318,10 @@ uint64_t fpkg_installed_size(const char *title_id)
     return size[0] ? size[0] + size[1] : 0;
 }
 
+static int g_titles;
+
+void fpkg_dlc_titles(int on) { g_titles = on; }
+
 static unsigned long long owned_count;      /* the number of run()'s last "OK" */
 
 /* On the screen and in the log, as often as the copy says how far it is. */
@@ -311,6 +358,8 @@ static int run(const char *const *args, int count, gpudec_step_t step, char *out
     unlink(CANCEL_FILE);
     FILE *f = fopen(ARGS_FILE, "w");
     if (!f) { snprintf(err, err_size, "its arguments cannot be written, errno %d", errno); return -1; }
+    /* begin and finish have nothing to do with a DLC's name */
+    if (g_titles && (!strncmp(args[0], "key", 3) || !strncmp(args[0], "addon", 5) || !strcmp(args[0], "owned"))) fputs("titles\n", f);
     for (int i = 0; i < count; i++) fprintf(f, "%s\n", args[i]);
     const int bad = ferror(f);
     if (fclose(f) || bad) { snprintf(err, err_size, "its arguments cannot be written"); return -1; }
@@ -437,16 +486,11 @@ int fpkg_owned(const char *dlc, const char *title_id, gpudec_step_t step, char *
     return (int)owned_count;
 }
 
-static void dlc_package(const char *dest, const char *name, char *out, size_t out_size)
-{
-    snprintf(out, out_size, "%s/%.*s.pkg", dest, (int)strlen(name) - 3, name);      /* without its "-ac" */
-}
-
 int fpkg_dlc_there(const char *dlc, const char *name)
 {
-    char p[1100];
-    dlc_package(dlc, name, p, sizeof(p));
-    return file_exists(p);
+    char id[37], p[1400];
+    snprintf(id, sizeof(id), "%.36s", name);        /* without its "-ac" */
+    return find_dlc(dlc, id, "", p, sizeof(p));
 }
 
 /* "<content id>-ac", whose last 16 before that are the label. */
@@ -539,12 +583,13 @@ int fpkg_deliver(const char *title_id, const char *stage, const char *dlc)
         const size_t n = strlen(e->d_name);
         if (n < 5 || strcmp(e->d_name + n - 4, ".pkg")) continue;
         snprintf(from, sizeof(from), "%s/%s", stage, e->d_name);
-        snprintf(to, sizeof(to), "%s/%s", dlc, e->d_name);
+        dlc_place(from, dlc, to, sizeof(to));
         snprintf(part, sizeof(part), "%s.part", to);
         mkdirs(dlc);
         /* an older one stays until the new one is whole */
         if (copy_package(from, part) == 0 && rename(part, to) == 0) {
             write_log(g_log_path, "DLC: %s", to);
+            dlc_placed(dlc, to);
             there++;
             continue;
         }

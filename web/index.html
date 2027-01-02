@@ -624,6 +624,13 @@ div.cut{border-top:1px solid var(--line-soft);padding:10px 12px 12px}
             </div>
             <div class="row">
               <div class="txt">
+                <div class="label">Friendly names for DLC packages</div>
+                <div class="hint">[Armor Midgar Bangle Mk. II]-[PPSA08666].pkg instead of UP0082-PPSA08666_00-AR00000000000004.pkg. DLC dumped either way are recognised.</div>
+              </div>
+              <label class="sw"><input type="checkbox" id="c-dtitles"><span></span></label>
+            </div>
+            <div class="row">
+              <div class="txt">
                 <div class="label">Game title in folder names</div>
                 <div class="hint">PPSA01325-app0_ASTROs_PLAYROOM instead of PPSA01325-app0. Dumps named either way are recognised.</div>
               </div>
@@ -1784,6 +1791,7 @@ function applyConfig(c){
     b.setAttribute("aria-pressed", String((b.getAttribute("data-v") === "1") === (c.unlockDlc !== 0)));
   });
   if($("c-ftitles")) $("c-ftitles").checked = c.folderTitles !== 0;
+  $("c-dtitles").checked = c.dlcTitles === 1;
   $("c-fself").checked    = !!c.enableElf2fself;
   $("c-backport").checked = !!c.enableBackport;
   $("c-auto").checked     = !!c.autoStart;
@@ -1846,6 +1854,7 @@ function collectConfig(){
     enableLogging:   $("c-logging").checked ? 1 : 0,
     dumpDlc:         $("c-dlc") && $("c-dlc").checked ? 1 : 0,
     unlockDlc:       unlock && unlock.getAttribute("data-v") === "0" ? 0 : 1,
+    dlcTitles:       $("c-dtitles").checked ? 1 : 0,
     folderTitles:    $("c-ftitles") && $("c-ftitles").checked ? 1 : 0,
     enableElf2fself: $("c-fself").checked ? 1 : 0,
     enableBackport:  $("c-backport").checked ? 1 : 0,
@@ -1875,7 +1884,7 @@ function saveConfig(){
 }
 
 function wireSettings(){
-  ["c-decrypt","c-logging","c-fself","c-dlc","c-ftitles","c-backport","c-auto"].forEach(function(id){
+  ["c-decrypt","c-logging","c-fself","c-dlc","c-dtitles","c-ftitles","c-backport","c-auto"].forEach(function(id){
     $(id).addEventListener("change", function(){
       if(id === "c-backport" && $(id).checked)
         toast("Backporting is experimental and can break the dump.", "bad");
