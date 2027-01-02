@@ -96,6 +96,23 @@ static int parse_pkg_json(const char *json_path, uint64_t *out_offset, uint64_t 
     return -1;
 }
 
+/* ------------------- WHERE THE PACKAGE'S OWN HEADER SAYS IT IS ------------------- */
+/* Holds for a package that is not Sony's too, whose CNT has other flags than
+   the scan below looks for. */
+static uint64_t find_cnt_by_header(const char *pkgfn)
+{
+    uint8_t head[0x60], magic[4];
+    uint64_t at = 0;
+    int fd = open(pkgfn, O_RDONLY);
+    if (fd < 0) return UINT64_MAX;
+    int ok = pread(fd, head, sizeof(head), 0) == (ssize_t)sizeof(head) && !memcmp(head, "\x7f" "FIH", 4);
+    for (int i = 7; ok && i >= 0; i--) at = at << 8 | head[0x58 + i];
+    ok = ok && at < INT64_MAX && pread(fd, magic, sizeof(magic), (off_t)at) == (ssize_t)sizeof(magic) &&
+         !memcmp(magic, "\x7f" "CNT", 4);
+    close(fd);
+    return ok ? at : UINT64_MAX;
+}
+
 /* ------------------- FALLBACK TAIL SCAN FOR CNT HEADER ------------------- */
 static uint64_t find_cnt_start_fallback(int fd)
 {
@@ -220,6 +237,10 @@ int unpkg_ps5(const char *pkgfn, const char *tidpath)
     {
         write_log(g_log_path, "Parsed %s -> _sc.pkg offset: 0x%llX",
                   json_path, (unsigned long long)cnt_offset);
+    }
+    else if ((cnt_offset = find_cnt_by_header(pkgfn)) != UINT64_MAX)
+    {
+        write_log(g_log_path, "CNT offset by the package's header: 0x%llX", (unsigned long long)cnt_offset);
     }
     else
     {
